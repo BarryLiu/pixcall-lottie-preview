@@ -8,7 +8,8 @@
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "package:zip": "npm run build && rm -rf release && mkdir -p release/pixcall-lottie-preview && cp -R dist/. release/pixcall-lottie-preview/ && (cd release && zip -rq \"pixcall-lottie-preview-v${npm_package_version}.zip\" pixcall-lottie-preview)"
   },
   "dependencies": {
     "fflate": "^0.8.2",
