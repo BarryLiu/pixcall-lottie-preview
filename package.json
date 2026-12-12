@@ -1,0 +1,24 @@
+{
+  "name": "pixcall-lottie-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lottie (.json / .lottie / .lot) animation preview plugin for Pixcall",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.mjs",
+    "install:local": "npm run build && rm -rf \"$HOME/Library/Application Support/Pixcall/plugins/pixcall-lottie-preview\" && cp -R dist \"$HOME/Library/Application Support/Pixcall/plugins/pixcall-lottie-preview\""
+  },
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "lottie-web": "^5.12.2",
+    "pixcall": "^0.2.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-static-copy": "^2.3.0"
+  }
+}

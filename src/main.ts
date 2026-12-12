@@ -1,0 +1,676 @@
+import lottie, { type AnimationItem } from 'lottie-web'
+import pixcall, { type ColorMode, type PreferenceChangeEvent } from 'pixcall'
+import { getStrings, type UiStrings } from './i18n'
+import {
+  extractLottieMeta,
+  parseLottieBuffer,
+  type ParsedLottieBundle,
+  type ParsedLottieItem,
+} from './lottieParser'
+import { renderFrameToDataUrl } from './thumbnail'
+import './style.css'
+
+type BgMode = 'checker' | 'light' | 'dark' | 'black'
+type LoopMode = 'loop' | 'bounce' | 'once'
+
+const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2]
+
+interface AppState {
+  inPixcall: boolean
+  locale: string
+  colorMode: 'light' | 'dark'
+  fileName: string
+  bundle: ParsedLottieBundle | null
+  activeAnimIndex: number
+  isPlaying: boolean
+  speed: number
+  loopMode: LoopMode
+  direction: 1 | -1
+  bgMode: BgMode
+  zoom: number
+  panX: number
+  panY: number
+  currentFrame: number
+  totalFrames: number
+}
+
+const state: AppState = {
+  inPixcall: false,
+  locale: navigator.language || 'zh-CN',
+  colorMode: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+  fileName: '',
+  bundle: null,
+  activeAnimIndex: 0,
+  isPlaying: true,
+  speed: 1,
+  loopMode: 'loop',
+  direction: 1,
+  bgMode: 'checker',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  currentFrame: 0,
+  totalFrames: 1,
+}
+
+const rootEl = document.getElementById('app') as HTMLDivElement
+let animInstance: AnimationItem | null = null
+let cleanupResize: (() => void) | null = null
+let toastTimer: number | undefined
+
+function strings(): UiStrings {
+  return getStrings(state.locale)
+}
+
+function resolveColorMode(mode?: ColorMode): 'light' | 'dark' {
+  if (mode === 'dark') return 'dark'
+  if (mode === 'light') return 'light'
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function applyTheme() {
+  document.documentElement.dataset.colorMode = state.colorMode
+}
+
+function destroyAnimation() {
+  if (cleanupResize) {
+    cleanupResize()
+    cleanupResize = null
+  }
+  if (animInstance) {
+    animInstance.destroy()
+    animInstance = null
+  }
+}
+
+function showToast(message: string) {
+  let toastEl = document.querySelector<HTMLDivElement>('.toast')
+  if (!toastEl) {
+    toastEl = document.createElement('div')
+    toastEl.className = 'toast'
+    rootEl.appendChild(toastEl)
+  }
+  toastEl.textContent = message
+  toastEl.classList.add('visible')
+  if (toastTimer) {
+    window.clearTimeout(toastTimer)
+  }
+  toastTimer = window.setTimeout(() => {
+    toastEl?.classList.remove('visible')
+  }, 2000)
+}
+
+function renderLoading() {
+  destroyAnimation()
+  rootEl.innerHTML = `
+    <div class="center-state">
+      <div class="spinner"></div>
+      <div>${strings().loading}</div>
+    </div>
+  `
+}
+
+function renderError(detail: string) {
+  destroyAnimation()
+  const div = document.createElement('div')
+  div.className = 'center-state'
+
+  const title = document.createElement('div')
+  title.className = 'error-text'
+  title.textContent = `${strings().loadError}: ${detail}`
+  div.appendChild(title)
+
+  rootEl.innerHTML = ''
+  rootEl.appendChild(div)
+}
+
+function renderPlainJsonFallback(formattedJson: string) {
+  destroyAnimation()
+  const s = strings()
+  const wrapper = document.createElement('div')
+  wrapper.className = 'plain-json-view'
+
+  const banner = document.createElement('div')
+  banner.className = 'plain-json-banner'
+  const h2 = document.createElement('h2')
+  h2.textContent = s.notLottieTitle
+  const p = document.createElement('p')
+  p.textContent = s.notLottieDesc
+  banner.append(h2, p)
+
+  const pre = document.createElement('pre')
+  pre.className = 'plain-json-code'
+  pre.textContent =
+    formattedJson.length > 200_000
+      ? `${formattedJson.slice(0, 200_000)}\n\n… (truncated)`
+      : formattedJson
+
+  wrapper.append(banner, pre)
+  rootEl.innerHTML = ''
+  rootEl.appendChild(wrapper)
+}
+
+function renderStandaloneDropzone() {
+  destroyAnimation()
+  const s = strings()
+  rootEl.innerHTML = `
+    <div class="center-state">
+      <div class="drop-card" id="drop-card">
+        <h2>${s.standaloneTitle}</h2>
+        <p>${s.standaloneHint}</p>
+        <input type="file" id="file-input" accept=".json,.lottie,.lot" hidden />
+        <button class="btn btn-primary" id="pick-file-btn">${s.pickFile}</button>
+      </div>
+    </div>
+  `
+
+  const dropCard = document.getElementById('drop-card') as HTMLDivElement
+  const fileInput = document.getElementById('file-input') as HTMLInputElement
+  const pickBtn = document.getElementById('pick-file-btn') as HTMLButtonElement
+
+  const openFile = async (file: File) => {
+    renderLoading()
+    try {
+      const buffer = await file.arrayBuffer()
+      loadFromBuffer(buffer, file.name)
+    } catch (err) {
+      renderError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  pickBtn.addEventListener('click', () => fileInput.click())
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0]
+    if (file) openFile(file)
+  })
+
+  dropCard.addEventListener('dragover', (e) => {
+    e.preventDefault()
+    dropCard.classList.add('dragover')
+  })
+  dropCard.addEventListener('dragleave', () => {
+    dropCard.classList.remove('dragover')
+  })
+  dropCard.addEventListener('drop', (e) => {
+    e.preventDefault()
+    dropCard.classList.remove('dragover')
+    const file = e.dataTransfer?.files?.[0]
+    if (file) openFile(file)
+  })
+}
+
+function getActiveItem(): ParsedLottieItem | null {
+  if (!state.bundle) return null
+  return state.bundle.animations[state.activeAnimIndex] ?? state.bundle.animations[0] ?? null
+}
+
+function svgIcon(kind: 'play' | 'pause' | 'prev' | 'next' | 'loop' | 'thumb'): string {
+  switch (kind) {
+    case 'play':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`
+    case 'pause':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>`
+    case 'prev':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>`
+    case 'next':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>`
+    case 'loop':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`
+    case 'thumb':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`
+  }
+}
+
+function loopModeLabel(mode: LoopMode): string {
+  const s = strings()
+  if (mode === 'bounce') return s.loopModeBounce
+  if (mode === 'once') return s.loopModeOnce
+  return s.loopModeLoop
+}
+
+function renderPlayer() {
+  const item = getActiveItem()
+  if (!item || !state.bundle) return
+
+  destroyAnimation()
+  const s = strings()
+  const meta = extractLottieMeta(item.data)
+  state.totalFrames = meta.totalFrames
+  state.currentFrame = 0
+  state.direction = 1
+  state.isPlaying = true
+  state.panX = 0
+  state.panY = 0
+
+  const formatLabel = state.bundle.kind === 'dotlottie' ? 'dotLottie' : 'Lottie JSON'
+  const animSelectorHtml =
+    state.bundle.animations.length > 1
+      ? `<select class="select-control" id="anim-select" title="${s.animationLabel}">
+          ${state.bundle.animations
+            .map(
+              (a, idx) =>
+                `<option value="${idx}" ${idx === state.activeAnimIndex ? 'selected' : ''}>${a.name}</option>`
+            )
+            .join('')}
+        </select>`
+      : ''
+
+  rootEl.innerHTML = `
+    <div class="viewer-shell">
+      <div class="top-bar">
+        <div class="top-group">
+          <div class="pill-bar">
+            <span class="badge badge-accent">${formatLabel}</span>
+            <span class="badge">${meta.width} × ${meta.height}</span>
+            <span class="sep"></span>
+            <span class="badge">${meta.fps} fps</span>
+            <span class="sep"></span>
+            <span class="badge">${meta.durationSeconds.toFixed(2)}s</span>
+            <span class="sep"></span>
+            <span class="badge">${meta.layerCount} ${s.layersUnit}</span>
+          </div>
+          ${animSelectorHtml}
+        </div>
+        <div class="top-group">
+          <div class="pill-bar">
+            <button class="btn" id="zoom-fit-btn" title="${s.zoomFit}">${s.zoomFit}</button>
+            <button class="btn" id="zoom-100-btn" title="${s.zoomReset}">100%</button>
+            <span class="badge" id="zoom-readout">100%</span>
+          </div>
+          ${
+            state.inPixcall
+              ? `<button class="btn btn-pill" id="set-thumb-btn" title="${s.setThumb}">
+                  ${svgIcon('thumb')}
+                  <span>${s.setThumb}</span>
+                </button>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="stage-viewport bg-${state.bgMode}" id="stage-viewport">
+        <div class="stage-transform" id="stage-transform">
+          <div class="lottie-frame" id="lottie-container" style="width:${meta.width}px;height:${meta.height}px;"></div>
+        </div>
+      </div>
+
+      <div class="dock-wrap">
+        <div class="dock">
+          <div class="timeline-row">
+            <input
+              class="scrubber"
+              id="frame-scrubber"
+              type="range"
+              min="0"
+              max="${Math.max(1, meta.totalFrames - 1)}"
+              step="1"
+              value="0"
+            />
+            <span class="time-readout" id="frame-readout">0 / ${meta.totalFrames} ${s.framesUnit}</span>
+          </div>
+
+          <div class="controls-row">
+            <div class="controls-group">
+              <button class="btn btn-icon" id="prev-frame-btn" title="${s.prevFrame}">${svgIcon('prev')}</button>
+              <button class="btn btn-primary btn-icon" id="play-toggle-btn" title="${s.pause}">${svgIcon('pause')}</button>
+              <button class="btn btn-icon" id="next-frame-btn" title="${s.nextFrame}">${svgIcon('next')}</button>
+              <button class="btn ${state.loopMode !== 'once' ? 'btn-active' : ''}" id="loop-mode-btn">
+                ${svgIcon('loop')}
+                <span id="loop-mode-text">${loopModeLabel(state.loopMode)}</span>
+              </button>
+            </div>
+
+            <div class="controls-group">
+              <select class="select-control" id="speed-select" title="${s.speed}">
+                ${SPEED_OPTIONS.map(
+                  (sp) => `<option value="${sp}" ${sp === state.speed ? 'selected' : ''}>${sp}x</option>`
+                ).join('')}
+              </select>
+
+              <div class="bg-swatches" title="${s.background}">
+                <button class="swatch swatch-checker ${state.bgMode === 'checker' ? 'active' : ''}" data-bg="checker" title="${s.bgChecker}"></button>
+                <button class="swatch swatch-light ${state.bgMode === 'light' ? 'active' : ''}" data-bg="light" title="${s.bgLight}"></button>
+                <button class="swatch swatch-dark ${state.bgMode === 'dark' ? 'active' : ''}" data-bg="dark" title="${s.bgDark}"></button>
+                <button class="swatch swatch-black ${state.bgMode === 'black' ? 'active' : ''}" data-bg="black" title="${s.bgBlack}"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `
+
+  const viewport = document.getElementById('stage-viewport') as HTMLDivElement
+  const transformEl = document.getElementById('stage-transform') as HTMLDivElement
+  const lottieContainer = document.getElementById('lottie-container') as HTMLDivElement
+  const scrubber = document.getElementById('frame-scrubber') as HTMLInputElement
+  const frameReadout = document.getElementById('frame-readout') as HTMLSpanElement
+  const playToggleBtn = document.getElementById('play-toggle-btn') as HTMLButtonElement
+  const prevBtn = document.getElementById('prev-frame-btn') as HTMLButtonElement
+  const nextBtn = document.getElementById('next-frame-btn') as HTMLButtonElement
+  const loopBtn = document.getElementById('loop-mode-btn') as HTMLButtonElement
+  const loopText = document.getElementById('loop-mode-text') as HTMLSpanElement
+  const speedSelect = document.getElementById('speed-select') as HTMLSelectElement
+  const zoomFitBtn = document.getElementById('zoom-fit-btn') as HTMLButtonElement
+  const zoom100Btn = document.getElementById('zoom-100-btn') as HTMLButtonElement
+  const zoomReadout = document.getElementById('zoom-readout') as HTMLSpanElement
+  const animSelect = document.getElementById('anim-select') as HTMLSelectElement | null
+  const setThumbBtn = document.getElementById('set-thumb-btn') as HTMLButtonElement | null
+
+  const updateTransform = () => {
+    transformEl.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`
+    zoomReadout.textContent = `${Math.round(state.zoom * 100)}%`
+  }
+
+  const fitToViewport = () => {
+    const rect = viewport.getBoundingClientRect()
+    const padX = 80
+    const padY = 180
+    const availW = Math.max(120, rect.width - padX)
+    const availH = Math.max(120, rect.height - padY)
+    const fitScale = Math.min(availW / meta.width, availH / meta.height, 2)
+    state.zoom = Math.max(0.1, Math.round(fitScale * 100) / 100)
+    state.panX = 0
+    state.panY = 0
+    updateTransform()
+  }
+
+  const updatePlayButton = () => {
+    playToggleBtn.innerHTML = svgIcon(state.isPlaying ? 'pause' : 'play')
+    playToggleBtn.title = state.isPlaying ? strings().pause : strings().play
+  }
+
+  const updateFrameUi = (frame: number) => {
+    const rounded = Math.max(0, Math.min(Math.round(frame), Math.max(0, state.totalFrames - 1)))
+    state.currentFrame = rounded
+    scrubber.value = String(rounded)
+    frameReadout.textContent = `${rounded} / ${state.totalFrames} ${strings().framesUnit}`
+  }
+
+  const anim = lottie.loadAnimation({
+    container: lottieContainer,
+    renderer: 'svg',
+    loop: state.loopMode === 'loop',
+    autoplay: true,
+    animationData: structuredClone(item.data),
+  })
+  animInstance = anim
+  anim.setSpeed(state.speed)
+
+  anim.addEventListener('enterFrame', (event) => {
+    const e = event as { currentTime?: number }
+    if (typeof e.currentTime === 'number') {
+      updateFrameUi(e.currentTime)
+    }
+  })
+
+  anim.addEventListener('complete', () => {
+    if (state.loopMode === 'bounce') {
+      state.direction = state.direction === 1 ? -1 : 1
+      anim.setDirection(state.direction)
+      anim.play()
+    } else if (state.loopMode === 'once') {
+      state.isPlaying = false
+      updatePlayButton()
+    }
+  })
+
+  fitToViewport()
+
+  playToggleBtn.addEventListener('click', togglePlay)
+  prevBtn.addEventListener('click', () => stepFrame(-1))
+  nextBtn.addEventListener('click', () => stepFrame(1))
+
+  scrubber.addEventListener('input', () => {
+    const targetFrame = Number(scrubber.value)
+    if (!Number.isFinite(targetFrame)) return
+    state.isPlaying = false
+    updatePlayButton()
+    anim.goToAndStop(targetFrame, true)
+    updateFrameUi(targetFrame)
+  })
+
+  loopBtn.addEventListener('click', () => {
+    const order: LoopMode[] = ['loop', 'bounce', 'once']
+    const nextIdx = (order.indexOf(state.loopMode) + 1) % order.length
+    state.loopMode = order[nextIdx]
+    state.direction = 1
+    anim.setDirection(1)
+    anim.loop = state.loopMode === 'loop'
+    loopText.textContent = loopModeLabel(state.loopMode)
+    loopBtn.classList.toggle('btn-active', state.loopMode !== 'once')
+    if (!state.isPlaying && state.loopMode !== 'once') {
+      state.isPlaying = true
+      anim.play()
+      updatePlayButton()
+    }
+  })
+
+  speedSelect.addEventListener('change', () => {
+    const sp = Number(speedSelect.value)
+    if (Number.isFinite(sp) && sp > 0) {
+      state.speed = sp
+      anim.setSpeed(sp)
+    }
+  })
+
+  rootEl.querySelectorAll<HTMLButtonElement>('.swatch').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.bg as BgMode | undefined
+      if (!mode) return
+      state.bgMode = mode
+      viewport.className = `stage-viewport bg-${mode}`
+      rootEl.querySelectorAll('.swatch').forEach((el) => el.classList.remove('active'))
+      btn.classList.add('active')
+    })
+  })
+
+  zoomFitBtn.addEventListener('click', fitToViewport)
+  zoom100Btn.addEventListener('click', () => {
+    state.zoom = 1
+    state.panX = 0
+    state.panY = 0
+    updateTransform()
+  })
+
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+      state.zoom = Math.max(0.1, Math.min(8, state.zoom * factor))
+      updateTransform()
+    },
+    { passive: false }
+  )
+
+  let dragging = false
+  let dragStartX = 0
+  let dragStartY = 0
+  let originPanX = 0
+  let originPanY = 0
+
+  viewport.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    dragging = true
+    dragStartX = e.clientX
+    dragStartY = e.clientY
+    originPanX = state.panX
+    originPanY = state.panY
+    viewport.setPointerCapture(e.pointerId)
+  })
+
+  viewport.addEventListener('pointermove', (e) => {
+    if (!dragging) return
+    state.panX = originPanX + (e.clientX - dragStartX)
+    state.panY = originPanY + (e.clientY - dragStartY)
+    updateTransform()
+  })
+
+  const endDrag = (e: PointerEvent) => {
+    if (!dragging) return
+    dragging = false
+    if (viewport.hasPointerCapture(e.pointerId)) {
+      viewport.releasePointerCapture(e.pointerId)
+    }
+  }
+  viewport.addEventListener('pointerup', endDrag)
+  viewport.addEventListener('pointercancel', endDrag)
+
+  animSelect?.addEventListener('change', () => {
+    state.activeAnimIndex = Number(animSelect.value) || 0
+    renderPlayer()
+  })
+
+  setThumbBtn?.addEventListener('click', async () => {
+    const active = getActiveItem()
+    if (!active || !setThumbBtn) return
+    setThumbBtn.disabled = true
+    const labelSpan = setThumbBtn.querySelector('span')
+    if (labelSpan) labelSpan.textContent = strings().settingThumb
+    try {
+      const dataUrl = await renderFrameToDataUrl(active.data, state.currentFrame)
+      await pixcall.entries.customizeThumb(dataUrl)
+      showToast(strings().thumbSaved)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      showToast(`${strings().thumbFailed}: ${detail}`)
+    } finally {
+      setThumbBtn.disabled = false
+      if (labelSpan) labelSpan.textContent = strings().setThumb
+    }
+  })
+
+  window.addEventListener('resize', fitToViewport, { passive: true })
+  cleanupResize = () => window.removeEventListener('resize', fitToViewport)
+}
+
+function togglePlay() {
+  if (!animInstance) return
+  if (state.isPlaying) {
+    animInstance.pause()
+    state.isPlaying = false
+  } else {
+    if (
+      state.loopMode === 'once' &&
+      state.currentFrame >= Math.max(0, state.totalFrames - 1)
+    ) {
+      animInstance.goToAndPlay(0, true)
+    } else {
+      animInstance.play()
+    }
+    state.isPlaying = true
+  }
+  const playToggleBtn = document.getElementById('play-toggle-btn') as HTMLButtonElement | null
+  if (playToggleBtn) {
+    playToggleBtn.innerHTML = svgIcon(state.isPlaying ? 'pause' : 'play')
+    playToggleBtn.title = state.isPlaying ? strings().pause : strings().play
+  }
+}
+
+function stepFrame(delta: number) {
+  if (!animInstance) return
+  state.isPlaying = false
+  const next = Math.max(
+    0,
+    Math.min(state.currentFrame + delta, Math.max(0, state.totalFrames - 1))
+  )
+  animInstance.goToAndStop(next, true)
+  state.currentFrame = next
+  const scrubber = document.getElementById('frame-scrubber') as HTMLInputElement | null
+  const frameReadout = document.getElementById('frame-readout') as HTMLSpanElement | null
+  const playToggleBtn = document.getElementById('play-toggle-btn') as HTMLButtonElement | null
+  if (scrubber) scrubber.value = String(next)
+  if (frameReadout) {
+    frameReadout.textContent = `${next} / ${state.totalFrames} ${strings().framesUnit}`
+  }
+  if (playToggleBtn) {
+    playToggleBtn.innerHTML = svgIcon('play')
+    playToggleBtn.title = strings().play
+  }
+}
+
+function loadFromBuffer(buffer: ArrayBuffer, fileName: string) {
+  state.fileName = fileName
+  const parsed = parseLottieBuffer(buffer, fileName)
+  if (parsed.kind === 'plain-json') {
+    state.bundle = null
+    renderPlainJsonFallback(parsed.formattedJson)
+    return
+  }
+  state.bundle = parsed
+  state.activeAnimIndex = 0
+  renderPlayer()
+}
+
+async function bootstrap() {
+  applyTheme()
+  renderLoading()
+
+  // Keyboard fallback only when running standalone outside Pixcall
+  window.addEventListener('keydown', (e) => {
+    if (state.inPixcall) return
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+    if (e.code === 'Space') {
+      e.preventDefault()
+      togglePlay()
+    } else if (e.shiftKey && e.code === 'ArrowLeft') {
+      e.preventDefault()
+      stepFrame(-1)
+    } else if (e.shiftKey && e.code === 'ArrowRight') {
+      e.preventDefault()
+      stepFrame(1)
+    }
+  })
+
+  try {
+    const context = await Promise.race([
+      pixcall.getContext(),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1200)),
+    ])
+
+    if (!context || !context.current?.masterUrl) {
+      state.inPixcall = false
+      renderStandaloneDropzone()
+      return
+    }
+
+    state.inPixcall = true
+    state.locale = context.preferences?.locale ?? state.locale
+    state.colorMode = resolveColorMode(context.preferences?.colorMode)
+    applyTheme()
+
+    pixcall.preferences.onDidChange((event: PreferenceChangeEvent) => {
+      if (event.key === 'locale') {
+        state.locale = event.value
+        if (state.bundle) renderPlayer()
+      } else if (event.key === 'colorMode') {
+        state.colorMode = resolveColorMode(event.value)
+        applyTheme()
+      }
+    })
+
+    pixcall.commands.register({
+      'lottie.togglePlay': () => togglePlay(),
+      'lottie.seekBackward': () => stepFrame(-1),
+      'lottie.seekForward': () => stepFrame(1),
+    })
+
+    document.body.addEventListener('contextmenu', (event) => {
+      if (window.getSelection()?.toString().trim()) return
+      event.preventDefault()
+      pixcall.menu.openDefaultAt({ x: event.clientX, y: event.clientY })
+    })
+
+    const response = await fetch(context.current.masterUrl)
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    const buffer = await response.arrayBuffer()
+    loadFromBuffer(buffer, context.current.fileName ?? '')
+  } catch (err) {
+    renderError(err instanceof Error ? err.message : String(err))
+  }
+}
+
+bootstrap()

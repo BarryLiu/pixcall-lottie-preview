@@ -1,0 +1,8 @@
+{
+  "name": "Lottie 預覽",
+  "description": "在檔案詳情頁直接預覽 Lottie（.json / .lottie / .lot）動效檔案，支援逐幀控制與一鍵設為封面",
+  "viewer_title": "Lottie 預覽",
+  "command.toggle_play": "播放/暫停",
+  "command.seek_backward": "上一幀",
+  "command.seek_forward": "下一幀"
+}

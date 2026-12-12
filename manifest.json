@@ -1,0 +1,57 @@
+{
+  "id": "pixcall-lottie-preview",
+  "name": "%name%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "author": "BarryLiu",
+  "homepage": "https://github.com/BarryLiu/pixcall-lottie-preview",
+  "icon": "icons/icon.png",
+  "minimum_core_version": "0.9.7",
+  "manifest_version": 2,
+  "categories": ["viewer"],
+  "contributes": {
+    "viewers": [
+      {
+        "title": "%viewer_title%",
+        "entry": "index.html",
+        "file_types": [
+          "application/json",
+          "application/vnd.lottie+json",
+          "application/x-lottie",
+          "application/zip+dotlottie"
+        ],
+        "extensions": ["lottie", "lot", "json"]
+      }
+    ],
+    "commands": [
+      {
+        "command": "lottie.togglePlay",
+        "title": "%command.toggle_play%"
+      },
+      {
+        "command": "lottie.seekBackward",
+        "title": "%command.seek_backward%"
+      },
+      {
+        "command": "lottie.seekForward",
+        "title": "%command.seek_forward%"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "lottie.togglePlay",
+        "key": "Space"
+      },
+      {
+        "command": "lottie.seekBackward",
+        "key": "Shift+ArrowLeft"
+      },
+      {
+        "command": "lottie.seekForward",
+        "key": "Shift+ArrowRight"
+      }
+    ]
+  },
+  "l10n": "./l10n",
+  "default_locale": "en"
+}
