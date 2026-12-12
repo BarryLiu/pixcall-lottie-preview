@@ -17,6 +17,7 @@ const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2]
 
 interface AppState {
   inPixcall: boolean
+  entryId: string | null
   locale: string
   colorMode: 'light' | 'dark'
   fileName: string
@@ -36,6 +37,7 @@ interface AppState {
 
 const state: AppState = {
   inPixcall: false,
+  entryId: null,
   locale: navigator.language || 'zh-CN',
   colorMode: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   fileName: '',
@@ -531,6 +533,9 @@ function renderPlayer() {
     try {
       const dataUrl = await renderFrameToDataUrl(active.data, state.currentFrame)
       await pixcall.entries.customizeThumb(dataUrl)
+      if (state.entryId) {
+        await pixcall.storage.set(`auto-thumb:${state.entryId}`, 'manual').catch(() => {})
+      }
       showToast(strings().thumbSaved)
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
@@ -543,6 +548,32 @@ function renderPlayer() {
 
   window.addEventListener('resize', fitToViewport, { passive: true })
   cleanupResize = () => window.removeEventListener('resize', fitToViewport)
+
+  // Automatically replace default text thumbnail on first open in Pixcall
+  void maybeAutoUpdateThumbnail(item)
+}
+
+async function maybeAutoUpdateThumbnail(item: ParsedLottieItem) {
+  if (!state.inPixcall || !state.entryId) return
+  const storageKey = `auto-thumb:${state.entryId}`
+  try {
+    const existing = await pixcall.storage.get(storageKey)
+    if (existing) return
+  } catch {
+    // Storage may not be granted in older versions; continue best-effort
+  }
+
+  try {
+    const meta = extractLottieMeta(item.data)
+    const targetFrame = Math.round(meta.totalFrames * 0.45)
+    const dataUrl = await renderFrameToDataUrl(item.data, targetFrame, {
+      autoFallbackIfBlank: true,
+    })
+    await pixcall.entries.customizeThumb(dataUrl)
+    await pixcall.storage.set(storageKey, 'auto').catch(() => {})
+  } catch {
+    // Silent fallback — user can still click manual Set Thumbnail button
+  }
 }
 
 function togglePlay() {
@@ -636,6 +667,7 @@ async function bootstrap() {
     }
 
     state.inPixcall = true
+    state.entryId = context.current.entry?.id ?? null
     state.locale = context.preferences?.locale ?? state.locale
     state.colorMode = resolveColorMode(context.preferences?.colorMode)
     applyTheme()

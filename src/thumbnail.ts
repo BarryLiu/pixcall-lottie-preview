@@ -1,11 +1,34 @@
 import lottie from 'lottie-web'
 import type { LottieJsonData } from './lottieParser'
 
+export interface RenderThumbOptions {
+  maxDimension?: number
+  backgroundColor?: string | null
+  autoFallbackIfBlank?: boolean
+}
+
+function hasVisiblePixels(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  const stepX = Math.max(1, Math.floor(width / 32))
+  const stepY = Math.max(1, Math.floor(height / 32))
+  const data = ctx.getImageData(0, 0, width, height).data
+  for (let y = 0; y < height; y += stepY) {
+    for (let x = 0; x < width; x += stepX) {
+      const alpha = data[(y * width + x) * 4 + 3]
+      if (alpha > 12) return true
+    }
+  }
+  return false
+}
+
 export async function renderFrameToDataUrl(
   animationData: LottieJsonData,
   frame: number,
-  maxDimension = 800
+  options: RenderThumbOptions = {}
 ): Promise<string> {
+  const maxDimension = options.maxDimension ?? 512
+  const backgroundColor = options.backgroundColor ?? null
+  const autoFallbackIfBlank = options.autoFallbackIfBlank ?? false
+
   const srcW = Math.max(1, animationData.w)
   const srcH = Math.max(1, animationData.h)
   const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
@@ -21,11 +44,11 @@ export async function renderFrameToDataUrl(
   container.style.pointerEvents = 'none'
   document.body.appendChild(container)
 
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
+  const renderCanvas = document.createElement('canvas')
+  renderCanvas.width = width
+  renderCanvas.height = height
+  const renderCtx = renderCanvas.getContext('2d', { willReadFrequently: true })
+  if (!renderCtx) {
     container.remove()
     throw new Error('Failed to create 2D canvas context')
   }
@@ -38,7 +61,7 @@ export async function renderFrameToDataUrl(
     autoplay: false,
     animationData: clonedData,
     rendererSettings: {
-      context: ctx,
+      context: renderCtx,
       clearCanvas: true,
       preserveAspectRatio: 'xMidYMid meet',
     },
@@ -57,11 +80,46 @@ export async function renderFrameToDataUrl(
       })
     })
 
-    const clampedFrame = Math.max(0, Math.min(frame, Math.max(0, anim.totalFrames - 1)))
-    anim.goToAndStop(clampedFrame, true)
-    // Wait one animation frame for canvas draw / embedded images to flush
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    return canvas.toDataURL('image/png')
+    const maxFrame = Math.max(0, Math.floor(anim.totalFrames - 1))
+    const clamp = (f: number) => Math.max(0, Math.min(Math.round(f), maxFrame))
+
+    const candidateFrames = autoFallbackIfBlank
+      ? Array.from(
+          new Set([
+            clamp(frame),
+            clamp(maxFrame * 0.5),
+            clamp(maxFrame * 0.25),
+            clamp(maxFrame * 0.75),
+            clamp(maxFrame * 0.1),
+            0,
+          ])
+        )
+      : [clamp(frame)]
+
+    for (const candidate of candidateFrames) {
+      renderCtx.clearRect(0, 0, width, height)
+      anim.goToAndStop(candidate, true)
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      if (!autoFallbackIfBlank || hasVisiblePixels(renderCtx, width, height)) {
+        break
+      }
+    }
+
+    if (!backgroundColor) {
+      return renderCanvas.toDataURL('image/png')
+    }
+
+    const outCanvas = document.createElement('canvas')
+    outCanvas.width = width
+    outCanvas.height = height
+    const outCtx = outCanvas.getContext('2d')
+    if (!outCtx) {
+      return renderCanvas.toDataURL('image/png')
+    }
+    outCtx.fillStyle = backgroundColor
+    outCtx.fillRect(0, 0, width, height)
+    outCtx.drawImage(renderCanvas, 0, 0)
+    return outCanvas.toDataURL('image/png')
   } finally {
     anim.destroy()
     container.remove()

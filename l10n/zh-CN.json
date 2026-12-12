@@ -1,8 +1,9 @@
 {
   "name": "Lottie 预览",
-  "description": "在文件详情页直接预览 Lottie（.json / .lottie / .lot）动效文件，支持逐帧控制与一键设为封面",
+  "description": "在文件详情页直接预览 Lottie（.json / .lottie / .lot）动效，支持自动与批量生成列表封面图",
   "viewer_title": "Lottie 预览",
   "command.toggle_play": "播放/暂停",
   "command.seek_backward": "上一帧",
-  "command.seek_forward": "下一帧"
+  "command.seek_forward": "下一帧",
+  "command.batch_thumb": "批量生成 Lottie 封面"
 }

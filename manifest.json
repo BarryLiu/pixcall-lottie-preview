@@ -2,13 +2,16 @@
   "id": "pixcall-lottie-preview",
   "name": "%name%",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "BarryLiu",
   "homepage": "https://github.com/BarryLiu/pixcall-lottie-preview",
   "icon": "icons/icon.png",
   "minimum_core_version": "0.9.7",
   "manifest_version": 2,
   "categories": ["viewer"],
+  "permissions": {
+    "storage": true
+  },
   "contributes": {
     "viewers": [
       {
@@ -35,6 +38,39 @@
       {
         "command": "lottie.seekForward",
         "title": "%command.seek_forward%"
+      },
+      {
+        "command": "lottie.batchThumb",
+        "title": "%command.batch_thumb%",
+        "kind": "window",
+        "entry": "batch.html",
+        "icon": {
+          "light": "icons/menu-light.png",
+          "dark": "icons/menu-dark.png"
+        },
+        "file_types": [
+          "application/json",
+          "application/vnd.lottie+json",
+          "application/x-lottie",
+          "application/zip+dotlottie"
+        ],
+        "extensions": ["lottie", "lot", "json"],
+        "window": {
+          "width": 760,
+          "height": 560,
+          "min_width": 620,
+          "min_height": 440,
+          "resizable": true,
+          "movable": true,
+          "modal": false
+        }
+      }
+    ],
+    "context_menus": [
+      {
+        "command": "lottie.batchThumb",
+        "location": "entry_list",
+        "when": "has_selection"
       }
     ],
     "keybindings": [

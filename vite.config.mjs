@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 
@@ -7,7 +8,7 @@ export default defineConfig({
     viteStaticCopy({
       targets: [
         { src: 'manifest.json', dest: '.' },
-        { src: 'icons/icon.png', dest: 'icons' },
+        { src: 'icons/*.png', dest: 'icons' },
         { src: 'l10n/*.json', dest: 'l10n' },
       ],
     }),
@@ -15,6 +16,10 @@ export default defineConfig({
   build: {
     modulePreload: false,
     rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        batch: resolve(__dirname, 'batch.html'),
+      },
       output: {
         manualChunks: undefined,
       },
