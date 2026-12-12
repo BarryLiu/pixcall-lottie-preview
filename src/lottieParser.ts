@@ -25,6 +25,7 @@ export interface ParsedLottieItem {
   id: string
   name: string
   data: LottieJsonData
+  rawText?: string
 }
 
 export interface ParsedLottieBundle {
@@ -205,7 +206,8 @@ function parseDotLottieArchive(bytes: Uint8Array): ParsedLottieBundle {
     const content = files[normalized]
     if (!content) return
     try {
-      const parsed = JSON.parse(strFromU8(content)) as unknown
+      const rawText = strFromU8(content)
+      const parsed = JSON.parse(rawText) as unknown
       if (isLottieJson(parsed)) {
         seenPaths.add(normalized)
         const patched = inlineDotLottieImages(parsed, files)
@@ -213,6 +215,7 @@ function parseDotLottieArchive(bytes: Uint8Array): ParsedLottieBundle {
           id,
           name: preferredName || patched.nm || id,
           data: patched,
+          rawText,
         })
       }
     } catch {
@@ -286,6 +289,7 @@ export function parseLottieBuffer(buffer: ArrayBuffer, fileName = ''): ParseResu
           id: 'default',
           name: typeof parsed.nm === 'string' && parsed.nm.trim() ? parsed.nm : fallbackName,
           data: parsed,
+          rawText: text,
         },
       ],
     }

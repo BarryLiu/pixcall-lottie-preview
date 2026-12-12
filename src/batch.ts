@@ -1,4 +1,10 @@
 import pixcall, { type ColorMode, type Entry, type PluginContext } from 'pixcall'
+import {
+  exportLottieToGif,
+  pickGifExportDirectory,
+  saveExportedGif,
+  triggerGifDownload,
+} from './gifExporter'
 import { extractLottieMeta, parseLottieBuffer } from './lottieParser'
 import { renderFrameToDataUrl } from './thumbnail'
 import './style.css'
@@ -7,19 +13,30 @@ import './batch.css'
 const TRAILING_SLASHES = /\/+$/
 const LOTTIE_EXT_RE = /\.(json|lottie|lot)$/i
 
+type ToolMode = 'thumb' | 'gif'
+
 interface BatchStrings {
   title: string
-  subtitle: string
+  subtitleThumb: string
+  subtitleGif: string
+  tabThumb: string
+  tabGif: string
   framePosition: string
   frameStart: string
   frameMid: string
   frameEnd: string
+  gifFps: string
+  gifSize: string
+  gifTarget: string
+  gifTargetLib: string
+  gifTargetDownload: string
   bgLabel: string
   bgTransparent: string
   bgLight: string
   bgDark: string
-  runSelected: string
-  runLibrary: string
+  runSelectedThumb: string
+  runLibraryThumb: string
+  runSelectedGif: string
   running: string
   ready: (count: number) => string
   processing: (done: number, total: number, name: string) => string
@@ -27,7 +44,9 @@ interface BatchStrings {
   statOk: (n: number) => string
   statSkipped: (n: number) => string
   statFailed: (n: number) => string
-  badgeDone: string
+  badgeThumbDone: string
+  badgeGifLibDone: string
+  badgeGifDlDone: string
   badgeSkipped: string
   badgeFailed: string
   noEntries: string
@@ -37,54 +56,76 @@ function getBatchStrings(locale?: string): BatchStrings {
   const isZh = (locale ?? 'zh-CN').toLowerCase().startsWith('zh')
   if (isZh) {
     return {
-      title: '批量生成 Lottie 封面图',
-      subtitle: '自动识别 Lottie（.json / .lottie / .lot），跳过普通 JSON，将动效渲染为 Pixcall 列表封面',
+      title: 'Lottie 封面与 GIF 动图工具',
+      subtitleThumb: '自动识别 Lottie（.json / .lottie / .lot），跳过普通 JSON，将动效渲染为清晰的列表静态封面',
+      subtitleGif: '高阶功能：将 Lottie 批量转换为循环播放的动态 GIF（导入同目录后可直接在 Pixcall 网格中循环播放）',
+      tabThumb: '生成静态封面',
+      tabGif: '导出动态 GIF（高阶）',
       framePosition: '截取帧位置',
       frameStart: '开头 (10%)',
       frameMid: '中间 (45%)',
       frameEnd: '靠后 (75%)',
-      bgLabel: '封面背景',
-      bgTransparent: '透明 PNG',
+      gifFps: '帧率',
+      gifSize: '最大尺寸',
+      gifTarget: '导出位置',
+      gifTargetLib: '导入到同文件夹',
+      gifTargetDownload: '下载到本地',
+      bgLabel: '背景',
+      bgTransparent: '透明背景',
       bgLight: '浅色背景',
       bgDark: '深色背景',
-      runSelected: '重新生成选中项',
-      runLibrary: '扫描全库所有 Lottie',
-      running: '生成中…',
+      runSelectedThumb: '生成选中项封面',
+      runLibraryThumb: '扫描全库生成封面',
+      runSelectedGif: '批量导出选中项 GIF',
+      running: '处理中…',
       ready: (count) => `已加载 ${count} 个候选文件`,
       processing: (done, total, name) => `正在处理 (${done}/${total})：${name}`,
       finished: (ok, skipped, failed) =>
-        `处理完成：成功生成 ${ok} 个封面，跳过 ${skipped} 个非 Lottie 文件，失败 ${failed} 个`,
+        `处理完成：成功 ${ok} 个，跳过 ${skipped} 个非 Lottie 文件，失败 ${failed} 个`,
       statOk: (n) => `成功 ${n}`,
       statSkipped: (n) => `跳过 ${n}`,
       statFailed: (n) => `失败 ${n}`,
-      badgeDone: '封面已更新',
+      badgeThumbDone: '封面已更新',
+      badgeGifLibDone: 'GIF 已导入同目录',
+      badgeGifDlDone: 'GIF 已下载',
       badgeSkipped: '非 Lottie，已跳过',
-      badgeFailed: '生成失败',
+      badgeFailed: '处理失败',
       noEntries: '当前没有找到可处理的 .json / .lottie / .lot 文件',
     }
   }
   return {
-    title: 'Batch Generate Lottie Thumbnails',
-    subtitle: 'Detects Lottie (.json / .lottie / .lot), skips plain JSON, and writes visual thumbnails to Pixcall',
+    title: 'Lottie Thumbnails & GIF Tools',
+    subtitleThumb: 'Detects Lottie files, skips plain JSON, and writes crisp static thumbnails to Pixcall',
+    subtitleGif: 'Advanced: Batch convert Lottie animations into looping animated GIFs for native grid playback',
+    tabThumb: 'Static Thumbnails',
+    tabGif: 'Export Animated GIF',
     framePosition: 'Capture Frame',
     frameStart: 'Early (10%)',
     frameMid: 'Middle (45%)',
     frameEnd: 'Late (75%)',
+    gifFps: 'FPS',
+    gifSize: 'Max Size',
+    gifTarget: 'Output',
+    gifTargetLib: 'Add to Same Folder',
+    gifTargetDownload: 'Download',
     bgLabel: 'Background',
-    bgTransparent: 'Transparent PNG',
+    bgTransparent: 'Transparent',
     bgLight: 'Light',
     bgDark: 'Dark',
-    runSelected: 'Re-run Selected',
-    runLibrary: 'Scan Entire Library',
+    runSelectedThumb: 'Update Selected',
+    runLibraryThumb: 'Scan Entire Library',
+    runSelectedGif: 'Export Selected GIFs',
     running: 'Processing…',
     ready: (count) => `Loaded ${count} candidate file(s)`,
     processing: (done, total, name) => `Processing (${done}/${total}): ${name}`,
     finished: (ok, skipped, failed) =>
-      `Done: ${ok} updated, ${skipped} skipped (non-Lottie), ${failed} failed`,
-    statOk: (n) => `Updated ${n}`,
+      `Done: ${ok} succeeded, ${skipped} skipped (non-Lottie), ${failed} failed`,
+    statOk: (n) => `Done ${n}`,
     statSkipped: (n) => `Skipped ${n}`,
     statFailed: (n) => `Failed ${n}`,
-    badgeDone: 'Updated',
+    badgeThumbDone: 'Thumbnail Updated',
+    badgeGifLibDone: 'GIF Added to Folder',
+    badgeGifDlDone: 'GIF Downloaded',
     badgeSkipped: 'Not Lottie',
     badgeFailed: 'Failed',
     noEntries: 'No .json / .lottie / .lot files found',
@@ -108,7 +149,8 @@ function isCandidateEntry(entry: Entry): boolean {
 }
 
 async function fetchSelectedEntries(context: PluginContext | null): Promise<Entry[]> {
-  const ids = context?.invocation?.selection?.entryIds
+  if (!context) return []
+  const ids = context.invocation?.selection?.entryIds
   if (ids && ids.length > 0) {
     const out: Entry[] = []
     for (let i = 0; i < ids.length; i += 100) {
@@ -168,18 +210,24 @@ async function main() {
     })
   }
 
+  let mode: ToolMode = 'thumb'
+
   root.innerHTML = `
     <div class="batch-shell">
       <div class="batch-header">
         <div class="batch-title-block">
           <h1>${s.title}</h1>
-          <p>${s.subtitle}</p>
+          <p id="batch-subtitle">${s.subtitleThumb}</p>
+        </div>
+        <div class="batch-tabs">
+          <button class="tab-btn active" id="tab-thumb">${s.tabThumb}</button>
+          <button class="tab-btn" id="tab-gif">${s.tabGif}</button>
         </div>
       </div>
 
       <div class="batch-toolbar">
         <div class="batch-options">
-          <label class="option-label">
+          <label class="option-label" id="opt-frame-wrap">
             <span>${s.framePosition}</span>
             <select class="select-control" id="frame-ratio-select">
               <option value="0.1">${s.frameStart}</option>
@@ -187,6 +235,25 @@ async function main() {
               <option value="0.75">${s.frameEnd}</option>
             </select>
           </label>
+
+          <label class="option-label hidden" id="opt-fps-wrap">
+            <span>${s.gifFps}</span>
+            <select class="select-control" id="gif-fps-select">
+              <option value="15">15 fps</option>
+              <option value="20" selected>20 fps</option>
+              <option value="30">30 fps</option>
+            </select>
+          </label>
+
+          <label class="option-label hidden" id="opt-size-wrap">
+            <span>${s.gifSize}</span>
+            <select class="select-control" id="gif-size-select">
+              <option value="240">240 px</option>
+              <option value="360" selected>360 px</option>
+              <option value="480">480 px</option>
+            </select>
+          </label>
+
           <label class="option-label">
             <span>${s.bgLabel}</span>
             <select class="select-control" id="bg-color-select">
@@ -198,8 +265,9 @@ async function main() {
         </div>
 
         <div class="batch-actions">
-          <button class="btn btn-pill" id="run-selected-btn">${s.runSelected}</button>
-          <button class="btn btn-primary" id="run-library-btn">${s.runLibrary}</button>
+          <button class="btn btn-pill" id="run-selected-btn">${s.runSelectedThumb}</button>
+          <button class="btn btn-primary" id="run-library-btn">${s.runLibraryThumb}</button>
+          <button class="btn btn-primary hidden" id="run-gif-btn">${s.runSelectedGif}</button>
         </div>
       </div>
 
@@ -222,10 +290,22 @@ async function main() {
     </div>
   `
 
+  const subtitleEl = document.getElementById('batch-subtitle') as HTMLParagraphElement
+  const tabThumb = document.getElementById('tab-thumb') as HTMLButtonElement
+  const tabGif = document.getElementById('tab-gif') as HTMLButtonElement
+  const optFrameWrap = document.getElementById('opt-frame-wrap') as HTMLLabelElement
+  const optFpsWrap = document.getElementById('opt-fps-wrap') as HTMLLabelElement
+  const optSizeWrap = document.getElementById('opt-size-wrap') as HTMLLabelElement
+
   const frameSelect = document.getElementById('frame-ratio-select') as HTMLSelectElement
+  const fpsSelect = document.getElementById('gif-fps-select') as HTMLSelectElement
+  const sizeSelect = document.getElementById('gif-size-select') as HTMLSelectElement
   const bgSelect = document.getElementById('bg-color-select') as HTMLSelectElement
+
   const runSelectedBtn = document.getElementById('run-selected-btn') as HTMLButtonElement
   const runLibraryBtn = document.getElementById('run-library-btn') as HTMLButtonElement
+  const runGifBtn = document.getElementById('run-gif-btn') as HTMLButtonElement
+
   const statusText = document.getElementById('status-text') as HTMLSpanElement
   const percentText = document.getElementById('percent-text') as HTMLSpanElement
   const progressFill = document.getElementById('progress-fill') as HTMLDivElement
@@ -237,15 +317,43 @@ async function main() {
   const fileServer = context?.library.fileServer?.replace(TRAILING_SLASHES, '')
   let busy = false
 
+  const switchMode = (next: ToolMode) => {
+    if (busy) return
+    mode = next
+    const isThumb = mode === 'thumb'
+    tabThumb.classList.toggle('active', isThumb)
+    tabGif.classList.toggle('active', !isThumb)
+    subtitleEl.textContent = isThumb ? s.subtitleThumb : s.subtitleGif
+    optFrameWrap.classList.toggle('hidden', !isThumb)
+    optFpsWrap.classList.toggle('hidden', isThumb)
+    optSizeWrap.classList.toggle('hidden', isThumb)
+    runSelectedBtn.classList.toggle('hidden', !isThumb)
+    runLibraryBtn.classList.toggle('hidden', !isThumb)
+    runGifBtn.classList.toggle('hidden', isThumb)
+  }
+
+  tabThumb.addEventListener('click', () => switchMode('thumb'))
+  tabGif.addEventListener('click', () => switchMode('gif'))
+
   const setBusy = (next: boolean) => {
     busy = next
     runSelectedBtn.disabled = next
     runLibraryBtn.disabled = next
+    runGifBtn.disabled = next
+    tabThumb.disabled = next
+    tabGif.disabled = next
     frameSelect.disabled = next
+    fpsSelect.disabled = next
+    sizeSelect.disabled = next
     bgSelect.disabled = next
   }
 
-  const addResultCard = (name: string, kind: 'ok' | 'skipped' | 'err', thumbDataUrl?: string, detail?: string) => {
+  const addResultCard = (
+    name: string,
+    kind: 'ok' | 'skipped' | 'err',
+    label: string,
+    thumbDataUrl?: string
+  ) => {
     const card = document.createElement('div')
     card.className = 'result-card'
 
@@ -267,14 +375,13 @@ async function main() {
 
     const stEl = document.createElement('div')
     stEl.className = `result-status ${kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : ''}`
-    stEl.textContent =
-      kind === 'ok' ? s.badgeDone : kind === 'skipped' ? s.badgeSkipped : detail || s.badgeFailed
+    stEl.textContent = label
 
     card.append(thumb, nameEl, stEl)
     resultGrid.appendChild(card)
   }
 
-  const runBatch = async (entries: Entry[]) => {
+  const runThumbBatch = async (entries: Entry[]) => {
     if (busy) return
     setBusy(true)
     resultGrid.innerHTML = ''
@@ -310,14 +417,12 @@ async function main() {
       try {
         const masterUrl = `${fileServer}/masters/${encodeURIComponent(entry.id)}`
         const resp = await fetch(masterUrl)
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`)
-        }
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         const buffer = await resp.arrayBuffer()
         const parsed = parseLottieBuffer(buffer, entry.name)
         if (parsed.kind === 'plain-json') {
           skipped++
-          addResultCard(entry.name, 'skipped')
+          addResultCard(entry.name, 'skipped', s.badgeSkipped)
           continue
         }
         const item = parsed.animations[0]
@@ -329,12 +434,12 @@ async function main() {
           autoFallbackIfBlank: true,
         })
         await updateEntryThumbnail(entry.id, dataUrl)
-        await pixcall.storage.set(`auto-thumb:${entry.id}`, 'batch').catch(() => {})
+        await pixcall.storage.set(`auto-thumb-v2:${entry.id}`, 'batch').catch(() => {})
         ok++
-        addResultCard(entry.name, 'ok', dataUrl)
+        addResultCard(entry.name, 'ok', s.badgeThumbDone, dataUrl)
       } catch (err) {
         failed++
-        addResultCard(entry.name, 'err', undefined, err instanceof Error ? err.message : String(err))
+        addResultCard(entry.name, 'err', err instanceof Error ? err.message : s.badgeFailed)
       }
     }
 
@@ -343,25 +448,116 @@ async function main() {
     setBusy(false)
   }
 
+  const runGifBatch = async (entries: Entry[]) => {
+    if (busy) return
+    if (!fileServer || entries.length === 0) {
+      statusText.textContent = s.noEntries
+      return
+    }
+
+    setBusy(true)
+    try {
+      const firstEntry = entries[0]
+      const target = await pickGifExportDirectory({
+        entryId: firstEntry?.id,
+        libraryPath: context?.library?.path,
+        locale,
+      })
+      if (target.canceled) {
+        setBusy(false)
+        return
+      }
+
+      resultGrid.innerHTML = ''
+      let ok = 0
+      let skipped = 0
+      let failed = 0
+
+      const updateCounters = (done: number, total: number, currentName?: string) => {
+        const pct = total > 0 ? Math.round((done / total) * 100) : 100
+        progressFill.style.width = `${pct}%`
+        percentText.textContent = `${pct}%`
+        statOk.textContent = s.statOk(ok)
+        statSkipped.textContent = s.statSkipped(skipped)
+        statFailed.textContent = s.statFailed(failed)
+        if (currentName) {
+          statusText.textContent = s.processing(done, total, currentName)
+        }
+      }
+
+      const fps = Number(fpsSelect.value) || 20
+      const maxDimension = Number(sizeSelect.value) || 360
+      const backgroundColor = bgSelect.value || null
+
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
+        updateCounters(i, entries.length, entry.name)
+        try {
+          const masterUrl = `${fileServer}/masters/${encodeURIComponent(entry.id)}`
+          const resp = await fetch(masterUrl)
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+          const buffer = await resp.arrayBuffer()
+          const parsed = parseLottieBuffer(buffer, entry.name)
+          if (parsed.kind === 'plain-json') {
+            skipped++
+            addResultCard(entry.name, 'skipped', s.badgeSkipped)
+            continue
+          }
+          const item = parsed.animations[0]
+          const gif = await exportLottieToGif(item.data, {
+            fps,
+            maxDimension,
+            backgroundColor,
+          })
+          const baseName = entry.name.replace(/\.(json|lottie|lot)$/i, '')
+          let savedMode: 'library' | 'download' = 'download'
+          try {
+            savedMode = await saveExportedGif(gif, baseName, target)
+          } catch {
+            triggerGifDownload(gif.bytes, `${baseName}.gif`)
+            savedMode = 'download'
+          }
+          ok++
+          addResultCard(
+            `${baseName}.gif`,
+            'ok',
+            savedMode === 'library' ? s.badgeGifLibDone : s.badgeGifDlDone,
+            gif.dataUrl
+          )
+        } catch (err) {
+          failed++
+          addResultCard(entry.name, 'err', err instanceof Error ? err.message : s.badgeFailed)
+        }
+      }
+
+      updateCounters(entries.length, entries.length)
+      statusText.textContent = s.finished(ok, skipped, failed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   runSelectedBtn.addEventListener('click', async () => {
     const selected = await fetchSelectedEntries(context)
-    await runBatch(selected)
+    await runThumbBatch(selected)
   })
 
   runLibraryBtn.addEventListener('click', async () => {
     statusText.textContent = s.running
     const all = await fetchAllLibraryCandidates()
-    await runBatch(all)
+    await runThumbBatch(all)
   })
 
-  // Auto-run immediately for currently selected items when opened from context menu
+  runGifBtn.addEventListener('click', async () => {
+    const selected = await fetchSelectedEntries(context)
+    await runGifBatch(selected)
+  })
+
+  // Load count without auto-overwriting immediately so user can pick Thumb or GIF mode
   if (context) {
     const initialSelected = await fetchSelectedEntries(context)
-    if (initialSelected.length > 0) {
-      await runBatch(initialSelected)
-    } else {
-      statusText.textContent = s.ready(0)
-    }
+    statusText.textContent =
+      initialSelected.length > 0 ? s.ready(initialSelected.length) : s.noEntries
   } else {
     statusText.textContent = s.noEntries
   }

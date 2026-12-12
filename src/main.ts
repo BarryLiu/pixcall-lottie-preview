@@ -1,5 +1,11 @@
 import lottie, { type AnimationItem } from 'lottie-web'
 import pixcall, { type ColorMode, type PreferenceChangeEvent } from 'pixcall'
+import {
+  exportLottieToGif,
+  pickGifExportDirectory,
+  saveExportedGif,
+  triggerGifDownload,
+} from './gifExporter'
 import { getStrings, type UiStrings } from './i18n'
 import {
   extractLottieMeta,
@@ -18,6 +24,8 @@ const SPEED_OPTIONS = [0.25, 0.5, 1, 1.5, 2]
 interface AppState {
   inPixcall: boolean
   entryId: string | null
+  localFilePath: string | null
+  libraryPath: string | null
   locale: string
   colorMode: 'light' | 'dark'
   fileName: string
@@ -33,11 +41,15 @@ interface AppState {
   panY: number
   currentFrame: number
   totalFrames: number
+  showJson: boolean
+  jsonFormat: 'pretty' | 'raw'
 }
 
 const state: AppState = {
   inPixcall: false,
   entryId: null,
+  localFilePath: null,
+  libraryPath: null,
   locale: navigator.language || 'zh-CN',
   colorMode: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   fileName: '',
@@ -53,6 +65,8 @@ const state: AppState = {
   panY: 0,
   currentFrame: 0,
   totalFrames: 1,
+  showJson: false,
+  jsonFormat: 'pretty',
 }
 
 const rootEl = document.getElementById('app') as HTMLDivElement
@@ -206,7 +220,7 @@ function getActiveItem(): ParsedLottieItem | null {
   return state.bundle.animations[state.activeAnimIndex] ?? state.bundle.animations[0] ?? null
 }
 
-function svgIcon(kind: 'play' | 'pause' | 'prev' | 'next' | 'loop' | 'thumb'): string {
+function svgIcon(kind: 'play' | 'pause' | 'prev' | 'next' | 'loop' | 'thumb' | 'code'): string {
   switch (kind) {
     case 'play':
       return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`
@@ -220,6 +234,8 @@ function svgIcon(kind: 'play' | 'pause' | 'prev' | 'next' | 'loop' | 'thumb'): s
       return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`
     case 'thumb':
       return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`
+    case 'code':
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`
   }
 }
 
@@ -259,86 +275,116 @@ function renderPlayer() {
 
   rootEl.innerHTML = `
     <div class="viewer-shell">
-      <div class="top-bar">
-        <div class="top-group">
-          <div class="pill-bar">
-            <span class="badge badge-accent">${formatLabel}</span>
-            <span class="badge">${meta.width} × ${meta.height}</span>
-            <span class="sep"></span>
-            <span class="badge">${meta.fps} fps</span>
-            <span class="sep"></span>
-            <span class="badge">${meta.durationSeconds.toFixed(2)}s</span>
-            <span class="sep"></span>
-            <span class="badge">${meta.layerCount} ${s.layersUnit}</span>
+      <div class="viewer-main">
+        <div class="top-bar">
+          <div class="top-group">
+            <div class="pill-bar">
+              <span class="badge badge-accent">${formatLabel}</span>
+              <span class="badge">${meta.width} × ${meta.height}</span>
+              <span class="sep"></span>
+              <span class="badge">${meta.fps} fps</span>
+              <span class="sep"></span>
+              <span class="badge">${meta.durationSeconds.toFixed(2)}s</span>
+              <span class="sep"></span>
+              <span class="badge">${meta.layerCount} ${s.layersUnit}</span>
+            </div>
+            ${animSelectorHtml}
           </div>
-          ${animSelectorHtml}
-        </div>
-        <div class="top-group">
-          <div class="pill-bar">
-            <button class="btn" id="zoom-fit-btn" title="${s.zoomFit}">${s.zoomFit}</button>
-            <button class="btn" id="zoom-100-btn" title="${s.zoomReset}">100%</button>
-            <span class="badge" id="zoom-readout">100%</span>
+          <div class="top-group">
+            <div class="pill-bar">
+              <button class="btn" id="zoom-fit-btn" title="${s.zoomFit}">${s.zoomFit}</button>
+              <button class="btn" id="zoom-100-btn" title="${s.zoomReset}">100%</button>
+              <span class="badge" id="zoom-readout">100%</span>
+            </div>
+            ${
+              state.inPixcall
+                ? `<button class="btn btn-pill" id="set-thumb-btn" title="${s.setThumb}">
+                    ${svgIcon('thumb')}
+                    <span>${s.setThumb}</span>
+                  </button>`
+                : ''
+            }
+            <button class="btn btn-pill" id="export-gif-btn" title="${s.exportGif}">
+              <span>${s.exportGif}</span>
+            </button>
+            <button class="btn btn-pill ${state.showJson ? 'btn-active' : ''}" id="toggle-json-btn" title="${s.viewJson}">
+              ${svgIcon('code')}
+              <span>${s.viewJson}</span>
+            </button>
           </div>
-          ${
-            state.inPixcall
-              ? `<button class="btn btn-pill" id="set-thumb-btn" title="${s.setThumb}">
-                  ${svgIcon('thumb')}
-                  <span>${s.setThumb}</span>
-                </button>`
-              : ''
-          }
         </div>
-      </div>
 
-      <div class="stage-viewport bg-${state.bgMode}" id="stage-viewport">
-        <div class="stage-transform" id="stage-transform">
-          <div class="lottie-frame" id="lottie-container" style="width:${meta.width}px;height:${meta.height}px;"></div>
-        </div>
-      </div>
-
-      <div class="dock-wrap">
-        <div class="dock">
-          <div class="timeline-row">
-            <input
-              class="scrubber"
-              id="frame-scrubber"
-              type="range"
-              min="0"
-              max="${Math.max(1, meta.totalFrames - 1)}"
-              step="1"
-              value="0"
-            />
-            <span class="time-readout" id="frame-readout">0 / ${meta.totalFrames} ${s.framesUnit}</span>
+        <div class="stage-viewport bg-${state.bgMode}" id="stage-viewport">
+          <div class="stage-transform" id="stage-transform">
+            <div class="lottie-frame" id="lottie-container" style="width:${meta.width}px;height:${meta.height}px;"></div>
           </div>
+        </div>
 
-          <div class="controls-row">
-            <div class="controls-group">
-              <button class="btn btn-icon" id="prev-frame-btn" title="${s.prevFrame}">${svgIcon('prev')}</button>
-              <button class="btn btn-primary btn-icon" id="play-toggle-btn" title="${s.pause}">${svgIcon('pause')}</button>
-              <button class="btn btn-icon" id="next-frame-btn" title="${s.nextFrame}">${svgIcon('next')}</button>
-              <button class="btn ${state.loopMode !== 'once' ? 'btn-active' : ''}" id="loop-mode-btn">
-                ${svgIcon('loop')}
-                <span id="loop-mode-text">${loopModeLabel(state.loopMode)}</span>
-              </button>
+        <div class="dock-wrap">
+          <div class="dock">
+            <div class="timeline-row">
+              <input
+                class="scrubber"
+                id="frame-scrubber"
+                type="range"
+                min="0"
+                max="${Math.max(1, meta.totalFrames - 1)}"
+                step="1"
+                value="0"
+              />
+              <span class="time-readout" id="frame-readout">0 / ${meta.totalFrames} ${s.framesUnit}</span>
             </div>
 
-            <div class="controls-group">
-              <select class="select-control" id="speed-select" title="${s.speed}">
-                ${SPEED_OPTIONS.map(
-                  (sp) => `<option value="${sp}" ${sp === state.speed ? 'selected' : ''}>${sp}x</option>`
-                ).join('')}
-              </select>
+            <div class="controls-row">
+              <div class="controls-group">
+                <button class="btn btn-icon" id="prev-frame-btn" title="${s.prevFrame}">${svgIcon('prev')}</button>
+                <button class="btn btn-primary btn-icon" id="play-toggle-btn" title="${s.pause}">${svgIcon('pause')}</button>
+                <button class="btn btn-icon" id="next-frame-btn" title="${s.nextFrame}">${svgIcon('next')}</button>
+                <button class="btn ${state.loopMode !== 'once' ? 'btn-active' : ''}" id="loop-mode-btn">
+                  ${svgIcon('loop')}
+                  <span id="loop-mode-text">${loopModeLabel(state.loopMode)}</span>
+                </button>
+              </div>
 
-              <div class="bg-swatches" title="${s.background}">
-                <button class="swatch swatch-checker ${state.bgMode === 'checker' ? 'active' : ''}" data-bg="checker" title="${s.bgChecker}"></button>
-                <button class="swatch swatch-light ${state.bgMode === 'light' ? 'active' : ''}" data-bg="light" title="${s.bgLight}"></button>
-                <button class="swatch swatch-dark ${state.bgMode === 'dark' ? 'active' : ''}" data-bg="dark" title="${s.bgDark}"></button>
-                <button class="swatch swatch-black ${state.bgMode === 'black' ? 'active' : ''}" data-bg="black" title="${s.bgBlack}"></button>
+              <div class="controls-group">
+                <select class="select-control" id="speed-select" title="${s.speed}">
+                  ${SPEED_OPTIONS.map(
+                    (sp) => `<option value="${sp}" ${sp === state.speed ? 'selected' : ''}>${sp}x</option>`
+                  ).join('')}
+                </select>
+
+                <div class="bg-swatches" title="${s.background}">
+                  <button class="swatch swatch-checker ${state.bgMode === 'checker' ? 'active' : ''}" data-bg="checker" title="${s.bgChecker}"></button>
+                  <button class="swatch swatch-light ${state.bgMode === 'light' ? 'active' : ''}" data-bg="light" title="${s.bgLight}"></button>
+                  <button class="swatch swatch-dark ${state.bgMode === 'dark' ? 'active' : ''}" data-bg="dark" title="${s.bgDark}"></button>
+                  <button class="swatch swatch-black ${state.bgMode === 'black' ? 'active' : ''}" data-bg="black" title="${s.bgBlack}"></button>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      <aside class="json-drawer ${state.showJson ? '' : 'hidden'}" id="json-drawer">
+        <div class="json-drawer-header">
+          <div class="json-drawer-title">
+            <span>${s.jsonTitle}</span>
+            <span class="json-drawer-size" id="json-size-label"></span>
+          </div>
+          <div class="json-drawer-actions">
+            <button class="btn ${state.jsonFormat === 'pretty' ? 'btn-active' : ''}" id="json-pretty-btn">${s.jsonPretty}</button>
+            <button class="btn ${state.jsonFormat === 'raw' ? 'btn-active' : ''}" id="json-raw-btn">${s.jsonRaw}</button>
+            <button class="btn" id="json-copy-btn">${s.copyJson}</button>
+            <button class="btn btn-icon" id="json-close-btn" title="${s.close}">×</button>
+          </div>
+        </div>
+        <div class="json-drawer-body">
+          <pre class="json-drawer-code" id="json-code"></pre>
+        </div>
+        <div class="json-drawer-footer hidden" id="json-footer">
+          <button class="btn btn-pill" id="json-show-full-btn">${s.showFullJson}</button>
+        </div>
+      </aside>
     </div>
   `
 
@@ -358,6 +404,95 @@ function renderPlayer() {
   const zoomReadout = document.getElementById('zoom-readout') as HTMLSpanElement
   const animSelect = document.getElementById('anim-select') as HTMLSelectElement | null
   const setThumbBtn = document.getElementById('set-thumb-btn') as HTMLButtonElement | null
+  const exportGifBtn = document.getElementById('export-gif-btn') as HTMLButtonElement | null
+  const toggleJsonBtn = document.getElementById('toggle-json-btn') as HTMLButtonElement
+  const jsonDrawer = document.getElementById('json-drawer') as HTMLElement
+  const jsonCodeEl = document.getElementById('json-code') as HTMLPreElement
+  const jsonSizeLabel = document.getElementById('json-size-label') as HTMLSpanElement
+  const jsonPrettyBtn = document.getElementById('json-pretty-btn') as HTMLButtonElement
+  const jsonRawBtn = document.getElementById('json-raw-btn') as HTMLButtonElement
+  const jsonCopyBtn = document.getElementById('json-copy-btn') as HTMLButtonElement
+  const jsonCloseBtn = document.getElementById('json-close-btn') as HTMLButtonElement
+  const jsonFooter = document.getElementById('json-footer') as HTMLDivElement
+  const jsonShowFullBtn = document.getElementById('json-show-full-btn') as HTMLButtonElement
+
+  const JSON_PREVIEW_LIMIT = 250_000
+  let showFullJson = false
+  let cachedPretty: string | null = null
+  let cachedRaw: string | null = null
+
+  const getJsonText = (fmt: 'pretty' | 'raw'): string => {
+    if (fmt === 'raw') {
+      if (cachedRaw === null) {
+        cachedRaw = item.rawText ?? JSON.stringify(item.data)
+      }
+      return cachedRaw
+    }
+    if (cachedPretty === null) {
+      cachedPretty = JSON.stringify(item.data, null, 2)
+    }
+    return cachedPretty
+  }
+
+  const updateJsonDrawerContent = () => {
+    const fullText = getJsonText(state.jsonFormat)
+    const kb = (new Blob([fullText]).size / 1024).toFixed(1)
+    jsonSizeLabel.textContent = `${kb} KB`
+    jsonPrettyBtn.classList.toggle('btn-active', state.jsonFormat === 'pretty')
+    jsonRawBtn.classList.toggle('btn-active', state.jsonFormat === 'raw')
+
+    if (!showFullJson && fullText.length > JSON_PREVIEW_LIMIT) {
+      jsonCodeEl.textContent = `${fullText.slice(0, JSON_PREVIEW_LIMIT)}\n\n…`
+      jsonFooter.classList.remove('hidden')
+    } else {
+      jsonCodeEl.textContent = fullText
+      jsonFooter.classList.add('hidden')
+    }
+  }
+
+  const setJsonDrawerOpen = (open: boolean) => {
+    state.showJson = open
+    jsonDrawer.classList.toggle('hidden', !open)
+    toggleJsonBtn.classList.toggle('btn-active', open)
+    if (open) {
+      updateJsonDrawerContent()
+    }
+    requestAnimationFrame(() => fitToViewport())
+  }
+
+  toggleJsonBtn.addEventListener('click', () => setJsonDrawerOpen(!state.showJson))
+  jsonCloseBtn.addEventListener('click', () => setJsonDrawerOpen(false))
+  jsonPrettyBtn.addEventListener('click', () => {
+    state.jsonFormat = 'pretty'
+    showFullJson = false
+    updateJsonDrawerContent()
+  })
+  jsonRawBtn.addEventListener('click', () => {
+    state.jsonFormat = 'raw'
+    showFullJson = false
+    updateJsonDrawerContent()
+  })
+  jsonShowFullBtn.addEventListener('click', () => {
+    showFullJson = true
+    updateJsonDrawerContent()
+  })
+  jsonCopyBtn.addEventListener('click', async () => {
+    const fullText = getJsonText(state.jsonFormat)
+    try {
+      if (state.inPixcall) {
+        await pixcall.clipboard.copyText(fullText)
+      } else {
+        await navigator.clipboard.writeText(fullText)
+      }
+      showToast(strings().jsonCopied)
+    } catch {
+      showToast(strings().copyFailed)
+    }
+  })
+
+  if (state.showJson) {
+    updateJsonDrawerContent()
+  }
 
   const updateTransform = () => {
     transformEl.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`
@@ -534,7 +669,7 @@ function renderPlayer() {
       const dataUrl = await renderFrameToDataUrl(active.data, state.currentFrame)
       await pixcall.entries.customizeThumb(dataUrl)
       if (state.entryId) {
-        await pixcall.storage.set(`auto-thumb:${state.entryId}`, 'manual').catch(() => {})
+        await pixcall.storage.set(`auto-thumb-v2:${state.entryId}`, 'manual').catch(() => {})
       }
       showToast(strings().thumbSaved)
     } catch (err) {
@@ -543,6 +678,62 @@ function renderPlayer() {
     } finally {
       setThumbBtn.disabled = false
       if (labelSpan) labelSpan.textContent = strings().setThumb
+    }
+  })
+
+  exportGifBtn?.addEventListener('click', async () => {
+    const active = getActiveItem()
+    if (!active || !exportGifBtn) return
+    exportGifBtn.disabled = true
+    const labelSpan = exportGifBtn.querySelector('span')
+    try {
+      const baseName = (state.fileName || active.name).replace(/\.(json|lottie|lot)$/i, '')
+      let target: Awaited<ReturnType<typeof pickGifExportDirectory>> | null = null
+      if (state.inPixcall) {
+        target = await pickGifExportDirectory({
+          entryId: state.entryId,
+          localFilePath: state.localFilePath,
+          libraryPath: state.libraryPath,
+          locale: state.locale,
+        })
+        if (target.canceled) {
+          return
+        }
+      }
+
+      if (labelSpan) labelSpan.textContent = strings().exportingGif
+      const bg =
+        state.bgMode === 'light'
+          ? '#f8fafc'
+          : state.bgMode === 'dark'
+            ? '#1e232d'
+            : state.bgMode === 'black'
+              ? '#000000'
+              : null
+      const gif = await exportLottieToGif(active.data, {
+        fps: 20,
+        maxDimension: 360,
+        backgroundColor: bg,
+      })
+
+      if (target && !target.canceled) {
+        try {
+          const savedMode = await saveExportedGif(gif, baseName, target)
+          showToast(savedMode === 'library' ? strings().gifSavedToLib : strings().gifDownloaded)
+        } catch {
+          triggerGifDownload(gif.bytes, `${baseName}.gif`)
+          showToast(strings().gifDownloaded)
+        }
+      } else {
+        triggerGifDownload(gif.bytes, `${baseName}.gif`)
+        showToast(strings().gifDownloaded)
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      showToast(`${strings().gifFailed}: ${detail}`)
+    } finally {
+      exportGifBtn.disabled = false
+      if (labelSpan) labelSpan.textContent = strings().exportGif
     }
   })
 
@@ -555,7 +746,7 @@ function renderPlayer() {
 
 async function maybeAutoUpdateThumbnail(item: ParsedLottieItem) {
   if (!state.inPixcall || !state.entryId) return
-  const storageKey = `auto-thumb:${state.entryId}`
+  const storageKey = `auto-thumb-v2:${state.entryId}`
   try {
     const existing = await pixcall.storage.get(storageKey)
     if (existing) return
@@ -668,6 +859,8 @@ async function bootstrap() {
 
     state.inPixcall = true
     state.entryId = context.current.entry?.id ?? null
+    state.localFilePath = context.current.localFilePath ?? null
+    state.libraryPath = context.library?.path ?? null
     state.locale = context.preferences?.locale ?? state.locale
     state.colorMode = resolveColorMode(context.preferences?.colorMode)
     applyTheme()

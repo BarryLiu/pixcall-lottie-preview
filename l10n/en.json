@@ -1,9 +1,10 @@
 {
   "name": "Lottie Preview",
-  "description": "Preview Lottie (.json, .lottie, .lot) animations and generate visual thumbnails for Pixcall",
+  "description": "Preview Lottie (.json, .lottie, .lot) animations in viewer & inspector, generate thumbnails, and export animated GIFs",
   "viewer_title": "Lottie Preview",
+  "inspector_title": "Lottie Animation",
   "command.toggle_play": "Play / Pause",
   "command.seek_backward": "Previous Frame",
   "command.seek_forward": "Next Frame",
-  "command.batch_thumb": "Generate Lottie Thumbnails"
+  "command.batch_thumb": "Lottie Thumbnails & GIF Tools"
 }

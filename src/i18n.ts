@@ -22,6 +22,20 @@ export interface UiStrings {
   settingThumb: string
   thumbSaved: string
   thumbFailed: string
+  exportGif: string
+  exportingGif: string
+  gifSavedToLib: string
+  gifDownloaded: string
+  gifFailed: string
+  viewJson: string
+  jsonTitle: string
+  jsonPretty: string
+  jsonRaw: string
+  copyJson: string
+  jsonCopied: string
+  copyFailed: string
+  showFullJson: string
+  close: string
   animationLabel: string
   framesUnit: string
   layersUnit: string
@@ -54,6 +68,20 @@ const ZH_CN: UiStrings = {
   settingThumb: '保存中…',
   thumbSaved: '已更新封面',
   thumbFailed: '更新封面失败',
+  exportGif: '导出 GIF',
+  exportingGif: '导出中…',
+  gifSavedToLib: '已导出动态 GIF 到所选文件夹',
+  gifDownloaded: '已下载动态 GIF',
+  gifFailed: '导出 GIF 失败',
+  viewJson: 'JSON 原文',
+  jsonTitle: 'JSON 原文',
+  jsonPretty: '格式化',
+  jsonRaw: '原始文本',
+  copyJson: '复制',
+  jsonCopied: '已复制 JSON 原文',
+  copyFailed: '复制失败',
+  showFullJson: '显示完整内容',
+  close: '关闭',
   animationLabel: '动画',
   framesUnit: '帧',
   layersUnit: '图层',
@@ -86,6 +114,20 @@ const ZH_TW: UiStrings = {
   settingThumb: '儲存中…',
   thumbSaved: '已更新封面',
   thumbFailed: '更新封面失敗',
+  exportGif: '匯出 GIF',
+  exportingGif: '匯出中…',
+  gifSavedToLib: '已匯出動態 GIF 至所選資料夾',
+  gifDownloaded: '已下載動態 GIF',
+  gifFailed: '匯出 GIF 失敗',
+  viewJson: 'JSON 原文',
+  jsonTitle: 'JSON 原文',
+  jsonPretty: '格式化',
+  jsonRaw: '原始文字',
+  copyJson: '複製',
+  jsonCopied: '已複製 JSON 原文',
+  copyFailed: '複製失敗',
+  showFullJson: '顯示完整內容',
+  close: '關閉',
   animationLabel: '動畫',
   framesUnit: '幀',
   layersUnit: '圖層',
@@ -118,6 +160,20 @@ const EN: UiStrings = {
   settingThumb: 'Saving…',
   thumbSaved: 'Thumbnail Updated',
   thumbFailed: 'Thumbnail Update Failed',
+  exportGif: 'Export GIF',
+  exportingGif: 'Exporting…',
+  gifSavedToLib: 'Saved animated GIF to chosen folder',
+  gifDownloaded: 'Downloaded animated GIF',
+  gifFailed: 'GIF export failed',
+  viewJson: 'JSON Source',
+  jsonTitle: 'JSON Source',
+  jsonPretty: 'Pretty',
+  jsonRaw: 'Raw',
+  copyJson: 'Copy',
+  jsonCopied: 'Copied JSON to clipboard',
+  copyFailed: 'Copy failed',
+  showFullJson: 'Show Full Content',
+  close: 'Close',
   animationLabel: 'Animation',
   framesUnit: 'frames',
   layersUnit: 'layers',

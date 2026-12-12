@@ -2,21 +2,37 @@
   "id": "pixcall-lottie-preview",
   "name": "%name%",
   "description": "%description%",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "BarryLiu",
   "homepage": "https://github.com/BarryLiu/pixcall-lottie-preview",
   "icon": "icons/icon.png",
   "minimum_core_version": "0.9.7",
   "manifest_version": 2,
-  "categories": ["viewer"],
+  "categories": ["viewer", "inspector"],
   "permissions": {
-    "storage": true
+    "storage": true,
+    "fs": {
+      "read": true
+    }
   },
   "contributes": {
     "viewers": [
       {
         "title": "%viewer_title%",
         "entry": "http://127.0.0.1:5173/index.html",
+        "file_types": [
+          "application/json",
+          "application/vnd.lottie+json",
+          "application/x-lottie",
+          "application/zip+dotlottie"
+        ],
+        "extensions": ["lottie", "lot", "json"]
+      }
+    ],
+    "inspectors": [
+      {
+        "title": "%inspector_title%",
+        "entry": "http://127.0.0.1:5173/inspector.html",
         "file_types": [
           "application/json",
           "application/vnd.lottie+json",
@@ -56,10 +72,10 @@
         ],
         "extensions": ["lottie", "lot", "json"],
         "window": {
-          "width": 760,
-          "height": 560,
-          "min_width": 620,
-          "min_height": 440,
+          "width": 780,
+          "height": 600,
+          "min_width": 640,
+          "min_height": 460,
           "resizable": true,
           "movable": true,
           "modal": false

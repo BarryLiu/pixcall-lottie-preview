@@ -8,6 +8,7 @@ export default defineConfig({
     viteStaticCopy({
       targets: [
         { src: 'manifest.json', dest: '.' },
+        { src: 'LICENSE', dest: '.' },
         { src: 'icons/*.png', dest: 'icons' },
         { src: 'l10n/*.json', dest: 'l10n' },
       ],
@@ -18,6 +19,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
+        inspector: resolve(__dirname, 'inspector.html'),
         batch: resolve(__dirname, 'batch.html'),
       },
       output: {

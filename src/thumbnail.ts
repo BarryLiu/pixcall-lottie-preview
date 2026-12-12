@@ -7,64 +7,65 @@ export interface RenderThumbOptions {
   autoFallbackIfBlank?: boolean
 }
 
-function hasVisiblePixels(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
-  const stepX = Math.max(1, Math.floor(width / 32))
-  const stepY = Math.max(1, Math.floor(height / 32))
+function countVisiblePixels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): number {
+  const stepX = Math.max(1, Math.floor(width / 48))
+  const stepY = Math.max(1, Math.floor(height / 48))
   const data = ctx.getImageData(0, 0, width, height).data
+  let count = 0
   for (let y = 0; y < height; y += stepY) {
     for (let x = 0; x < width; x += stepX) {
       const alpha = data[(y * width + x) * 4 + 3]
-      if (alpha > 12) return true
+      if (alpha > 12) count++
     }
   }
-  return false
+  return count
 }
 
-export async function renderFrameToDataUrl(
+function waitFrames(n = 2): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = n
+    const tick = () => {
+      remaining--
+      if (remaining <= 0) resolve()
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+}
+
+async function renderViaCanvasRenderer(
   animationData: LottieJsonData,
-  frame: number,
-  options: RenderThumbOptions = {}
-): Promise<string> {
-  const maxDimension = options.maxDimension ?? 512
-  const backgroundColor = options.backgroundColor ?? null
-  const autoFallbackIfBlank = options.autoFallbackIfBlank ?? false
-
-  const srcW = Math.max(1, animationData.w)
-  const srcH = Math.max(1, animationData.h)
-  const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
-  const width = Math.max(64, Math.round(srcW * scale))
-  const height = Math.max(64, Math.round(srcH * scale))
-
+  width: number,
+  height: number,
+  candidateFrames: number[],
+  autoFallbackIfBlank: boolean
+): Promise<{ canvas: HTMLCanvasElement; visibleSamples: number }> {
   const container = document.createElement('div')
   container.style.position = 'fixed'
-  container.style.left = '-99999px'
-  container.style.top = '-99999px'
+  container.style.left = '0'
+  container.style.top = '0'
   container.style.width = `${width}px`
   container.style.height = `${height}px`
+  container.style.opacity = '0'
   container.style.pointerEvents = 'none'
+  container.style.zIndex = '-1'
   document.body.appendChild(container)
 
-  const renderCanvas = document.createElement('canvas')
-  renderCanvas.width = width
-  renderCanvas.height = height
-  const renderCtx = renderCanvas.getContext('2d', { willReadFrequently: true })
-  if (!renderCtx) {
-    container.remove()
-    throw new Error('Failed to create 2D canvas context')
-  }
-
-  const clonedData = structuredClone(animationData)
   const anim = lottie.loadAnimation({
     container,
     renderer: 'canvas',
     loop: false,
     autoplay: false,
-    animationData: clonedData,
+    animationData: structuredClone(animationData),
     rendererSettings: {
-      context: renderCtx,
       clearCanvas: true,
       preserveAspectRatio: 'xMidYMid meet',
-    },
+      dpr: 1,
+    } as Record<string, unknown>,
   })
 
   try {
@@ -83,45 +84,187 @@ export async function renderFrameToDataUrl(
     const maxFrame = Math.max(0, Math.floor(anim.totalFrames - 1))
     const clamp = (f: number) => Math.max(0, Math.min(Math.round(f), maxFrame))
 
-    const candidateFrames = autoFallbackIfBlank
-      ? Array.from(
-          new Set([
-            clamp(frame),
-            clamp(maxFrame * 0.5),
-            clamp(maxFrame * 0.25),
-            clamp(maxFrame * 0.75),
-            clamp(maxFrame * 0.1),
-            0,
-          ])
-        )
-      : [clamp(frame)]
+    let bestCanvas: HTMLCanvasElement | null = null
+    let bestVisible = 0
 
-    for (const candidate of candidateFrames) {
-      renderCtx.clearRect(0, 0, width, height)
-      anim.goToAndStop(candidate, true)
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      if (!autoFallbackIfBlank || hasVisiblePixels(renderCtx, width, height)) {
+    for (const rawFrame of candidateFrames) {
+      anim.goToAndStop(clamp(rawFrame), true)
+      await waitFrames(2)
+      const srcCanvas = container.querySelector('canvas')
+      if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) continue
+
+      const copy = document.createElement('canvas')
+      copy.width = width
+      copy.height = height
+      const copyCtx = copy.getContext('2d', { willReadFrequently: true })
+      if (!copyCtx) continue
+      copyCtx.drawImage(srcCanvas, 0, 0, width, height)
+      const visible = countVisiblePixels(copyCtx, width, height)
+
+      if (visible > bestVisible || !bestCanvas) {
+        bestVisible = visible
+        bestCanvas = copy
+      }
+      if (!autoFallbackIfBlank || visible >= 12) {
         break
       }
     }
 
-    if (!backgroundColor) {
-      return renderCanvas.toDataURL('image/png')
+    if (!bestCanvas) {
+      const empty = document.createElement('canvas')
+      empty.width = width
+      empty.height = height
+      return { canvas: empty, visibleSamples: 0 }
     }
-
-    const outCanvas = document.createElement('canvas')
-    outCanvas.width = width
-    outCanvas.height = height
-    const outCtx = outCanvas.getContext('2d')
-    if (!outCtx) {
-      return renderCanvas.toDataURL('image/png')
-    }
-    outCtx.fillStyle = backgroundColor
-    outCtx.fillRect(0, 0, width, height)
-    outCtx.drawImage(renderCanvas, 0, 0)
-    return outCanvas.toDataURL('image/png')
+    return { canvas: bestCanvas, visibleSamples: bestVisible }
   } finally {
     anim.destroy()
     container.remove()
   }
+}
+
+async function renderViaSvgFallback(
+  animationData: LottieJsonData,
+  width: number,
+  height: number,
+  frame: number
+): Promise<{ canvas: HTMLCanvasElement; visibleSamples: number }> {
+  const container = document.createElement('div')
+  container.style.position = 'fixed'
+  container.style.left = '0'
+  container.style.top = '0'
+  container.style.width = `${width}px`
+  container.style.height = `${height}px`
+  container.style.opacity = '0'
+  container.style.pointerEvents = 'none'
+  container.style.zIndex = '-1'
+  document.body.appendChild(container)
+
+  const anim = lottie.loadAnimation({
+    container,
+    renderer: 'svg',
+    loop: false,
+    autoplay: false,
+    animationData: structuredClone(animationData),
+  })
+
+  try {
+    await new Promise<void>((resolve) => {
+      if (anim.isLoaded) {
+        resolve()
+        return
+      }
+      const timer = window.setTimeout(resolve, 1500)
+      anim.addEventListener('DOMLoaded', () => {
+        window.clearTimeout(timer)
+        resolve()
+      })
+    })
+
+    const maxFrame = Math.max(0, Math.floor(anim.totalFrames - 1))
+    const clamped = Math.max(0, Math.min(Math.round(frame), maxFrame))
+    anim.goToAndStop(clamped, true)
+    await waitFrames(2)
+
+    const svg = container.querySelector('svg')
+    if (!svg) {
+      throw new Error('SVG renderer produced no SVG element')
+    }
+    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    svg.setAttribute('width', String(width))
+    svg.setAttribute('height', String(height))
+
+    const svgStr = new XMLSerializer().serializeToString(svg)
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+
+    try {
+      const img = new Image()
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = () => reject(new Error('Failed to rasterize SVG thumbnail'))
+        img.src = url
+      })
+
+      const out = document.createElement('canvas')
+      out.width = width
+      out.height = height
+      const ctx = out.getContext('2d', { willReadFrequently: true })
+      if (!ctx) throw new Error('Failed to get 2D canvas context')
+      ctx.drawImage(img, 0, 0, width, height)
+      const visibleSamples = countVisiblePixels(ctx, width, height)
+      return { canvas: out, visibleSamples }
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } finally {
+    anim.destroy()
+    container.remove()
+  }
+}
+
+export async function renderFrameToDataUrl(
+  animationData: LottieJsonData,
+  frame: number,
+  options: RenderThumbOptions = {}
+): Promise<string> {
+  const maxDimension = options.maxDimension ?? 512
+  const backgroundColor = options.backgroundColor ?? null
+  const autoFallbackIfBlank = options.autoFallbackIfBlank ?? false
+
+  const srcW = Math.max(1, animationData.w)
+  const srcH = Math.max(1, animationData.h)
+  const scale = Math.min(1, maxDimension / Math.max(srcW, srcH))
+  const width = Math.max(64, Math.round(srcW * scale))
+  const height = Math.max(64, Math.round(srcH * scale))
+
+  const totalFrames = Math.max(1, Math.round(animationData.op - animationData.ip))
+  const maxFrame = Math.max(0, totalFrames - 1)
+  const clamp = (f: number) => Math.max(0, Math.min(Math.round(f), maxFrame))
+
+  const candidateFrames = autoFallbackIfBlank
+    ? Array.from(
+        new Set([
+          clamp(frame),
+          clamp(maxFrame * 0.5),
+          clamp(maxFrame * 0.25),
+          clamp(maxFrame * 0.75),
+          clamp(maxFrame * 0.1),
+          0,
+        ])
+      )
+    : [clamp(frame)]
+
+  let result = await renderViaCanvasRenderer(
+    animationData,
+    width,
+    height,
+    candidateFrames,
+    autoFallbackIfBlank
+  )
+
+  // Fallback to SVG rasterization if Canvas renderer produced a blank frame
+  if (result.visibleSamples === 0) {
+    result = await renderViaSvgFallback(animationData, width, height, candidateFrames[0])
+  }
+
+  if (result.visibleSamples === 0) {
+    throw new Error('Rendered frame is completely blank')
+  }
+
+  if (!backgroundColor) {
+    return result.canvas.toDataURL('image/png')
+  }
+
+  const outCanvas = document.createElement('canvas')
+  outCanvas.width = width
+  outCanvas.height = height
+  const outCtx = outCanvas.getContext('2d')
+  if (!outCtx) {
+    return result.canvas.toDataURL('image/png')
+  }
+  outCtx.fillStyle = backgroundColor
+  outCtx.fillRect(0, 0, width, height)
+  outCtx.drawImage(result.canvas, 0, 0)
+  return outCanvas.toDataURL('image/png')
 }
