@@ -37,6 +37,16 @@ export interface UiStrings {
   showFullJson: string
   close: string
   animationLabel: string
+  artboardLabel: string
+  trackLabel: string
+  rivePanel: string
+  rivePanelTitle: string
+  riveInputsTitle: string
+  riveNoInputs: string
+  riveTriggerBtn: string
+  riveReset: string
+  riveStateMachineTag: string
+  riveAnimationTag: string
   framesUnit: string
   layersUnit: string
   standaloneTitle: string
@@ -83,10 +93,20 @@ const ZH_CN: UiStrings = {
   showFullJson: '显示完整内容',
   close: '关闭',
   animationLabel: '动画',
+  artboardLabel: '画板',
+  trackLabel: '状态机 / 动画',
+  rivePanel: '状态机交互',
+  rivePanelTitle: 'Rive 结构与交互',
+  riveInputsTitle: '状态机输入控制',
+  riveNoInputs: '当前轨道没有可调的状态机输入参数（如切换到状态机轨道可在此调试，也可直接在画布上悬停/点击交互）',
+  riveTriggerBtn: '触发',
+  riveReset: '重置',
+  riveStateMachineTag: '状态机',
+  riveAnimationTag: '动画',
   framesUnit: '帧',
   layersUnit: '图层',
-  standaloneTitle: 'Lottie 预览（独立调试模式）',
-  standaloneHint: '拖入 .json / .lottie / .lot 文件到此窗口即可预览',
+  standaloneTitle: 'Lottie & Rive 预览（独立调试模式）',
+  standaloneHint: '拖入 .json / .lottie / .lot / .riv 文件到此窗口即可预览',
   pickFile: '选择文件',
 }
 
@@ -129,10 +149,20 @@ const ZH_TW: UiStrings = {
   showFullJson: '顯示完整內容',
   close: '關閉',
   animationLabel: '動畫',
+  artboardLabel: '畫板',
+  trackLabel: '狀態機 / 動畫',
+  rivePanel: '狀態機互動',
+  rivePanelTitle: 'Rive 結構與互動',
+  riveInputsTitle: '狀態機輸入控制',
+  riveNoInputs: '目前軌道沒有可調的狀態機輸入參數（切換到狀態機軌道可在此除錯，也可直接在畫布上懸停/點擊互動）',
+  riveTriggerBtn: '觸發',
+  riveReset: '重設',
+  riveStateMachineTag: '狀態機',
+  riveAnimationTag: '動畫',
   framesUnit: '幀',
   layersUnit: '圖層',
-  standaloneTitle: 'Lottie 預覽（獨立除錯模式）',
-  standaloneHint: '拖入 .json / .lottie / .lot 檔案到此視窗即可預覽',
+  standaloneTitle: 'Lottie & Rive 預覽（獨立除錯模式）',
+  standaloneHint: '拖入 .json / .lottie / .lot / .riv 檔案到此視窗即可預覽',
   pickFile: '選擇檔案',
 }
 
@@ -175,10 +205,20 @@ const EN: UiStrings = {
   showFullJson: 'Show Full Content',
   close: 'Close',
   animationLabel: 'Animation',
+  artboardLabel: 'Artboard',
+  trackLabel: 'State Machine / Animation',
+  rivePanel: 'State Machine',
+  rivePanelTitle: 'Rive Inspector & Inputs',
+  riveInputsTitle: 'State Machine Inputs',
+  riveNoInputs: 'No state machine inputs on this track. Switch to a State Machine track or interact directly on the canvas.',
+  riveTriggerBtn: 'Fire',
+  riveReset: 'Reset',
+  riveStateMachineTag: 'SM',
+  riveAnimationTag: 'Anim',
   framesUnit: 'frames',
   layersUnit: 'layers',
-  standaloneTitle: 'Lottie Preview (Standalone Mode)',
-  standaloneHint: 'Drop a .json, .lottie, or .lot file here to preview',
+  standaloneTitle: 'Lottie & Rive Preview (Standalone Mode)',
+  standaloneHint: 'Drop a .json, .lottie, .lot, or .riv file here to preview',
   pickFile: 'Open File',
 }
 

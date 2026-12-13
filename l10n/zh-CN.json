@@ -1,10 +1,10 @@
 {
-  "name": "Lottie 预览",
-  "description": "在详情页与右侧检查器实时预览 Lottie（.json / .lottie / .lot）动效，支持封面生成与高阶 GIF 动图导出",
-  "viewer_title": "Lottie 预览",
-  "inspector_title": "Lottie 动效预览",
+  "name": "Lottie & Rive 预览",
+  "description": "在详情页与右侧检查器实时预览 Lottie（.json / .lottie / .lot）与 Rive（.riv）动效，支持封面生成、状态机交互与 GIF 动图导出",
+  "viewer_title": "Lottie & Rive 预览",
+  "inspector_title": "Lottie / Rive 动效预览",
   "command.toggle_play": "播放/暂停",
   "command.seek_backward": "上一帧",
   "command.seek_forward": "下一帧",
-  "command.batch_thumb": "Lottie 封面与 GIF 动图工具"
+  "command.batch_thumb": "Lottie / Rive 封面与 GIF 动图工具"
 }

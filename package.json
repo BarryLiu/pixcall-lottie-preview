@@ -1,17 +1,18 @@
 {
   "name": "pixcall-lottie-preview",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Lottie (.json / .lottie / .lot) animation preview plugin for Pixcall",
+  "description": "Lottie (.json / .lottie / .lot) & Rive (.riv) animation preview plugin for Pixcall",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "test": "node --test tests/*.test.mjs",
-    "package:zip": "npm run build && rm -rf release && mkdir -p release/pixcall-lottie-preview && cp -R dist/. release/pixcall-lottie-preview/ && (cd release && zip -rq \"pixcall-lottie-preview-v${npm_package_version}.zip\" pixcall-lottie-preview)"
+    "package:zip": "npm run build && rm -rf release && mkdir -p release/pixcall-lottie-rive-preview && cp -R dist/. release/pixcall-lottie-rive-preview/ && (cd release && zip -rq \"pixcall-lottie-rive-preview-v${npm_package_version}.zip\" pixcall-lottie-rive-preview)"
   },
   "dependencies": {
+    "@rive-app/canvas": "^2.59.0",
     "fflate": "^0.8.2",
     "gifenc": "^1.0.3",
     "lottie-web": "^5.12.2",

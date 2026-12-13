@@ -50,6 +50,20 @@ export interface LottieMeta {
   version: string
 }
 
+export function isRiveBuffer(buffer: ArrayBuffer, fileName = ''): boolean {
+  const bytes = new Uint8Array(buffer)
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x56 &&
+    bytes[3] === 0x45
+  ) {
+    return true
+  }
+  return /\.riv$/i.test(fileName)
+}
+
 export function isLottieJson(value: unknown): value is LottieJsonData {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false

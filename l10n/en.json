@@ -1,10 +1,10 @@
 {
-  "name": "Lottie Preview",
-  "description": "Preview Lottie (.json, .lottie, .lot) animations in viewer & inspector, generate thumbnails, and export animated GIFs",
-  "viewer_title": "Lottie Preview",
-  "inspector_title": "Lottie Animation",
+  "name": "Lottie & Rive Preview",
+  "description": "Preview Lottie (.json, .lottie, .lot) & Rive (.riv) animations in viewer & inspector, generate thumbnails, and export animated GIFs",
+  "viewer_title": "Lottie & Rive Preview",
+  "inspector_title": "Lottie / Rive Animation",
   "command.toggle_play": "Play / Pause",
   "command.seek_backward": "Previous Frame",
   "command.seek_forward": "Next Frame",
-  "command.batch_thumb": "Lottie Thumbnails & GIF Tools"
+  "command.batch_thumb": "Lottie / Rive Thumbnails & GIF Tools"
 }

@@ -9,10 +9,12 @@ import {
 import { getStrings, type UiStrings } from './i18n'
 import {
   extractLottieMeta,
+  isRiveBuffer,
   parseLottieBuffer,
   type ParsedLottieBundle,
   type ParsedLottieItem,
 } from './lottieParser'
+import type { LoadedRiveSession } from './riveRuntime'
 import { renderFrameToDataUrl } from './thumbnail'
 import './style.css'
 
@@ -30,6 +32,7 @@ interface AppState {
   colorMode: 'light' | 'dark'
   fileName: string
   bundle: ParsedLottieBundle | null
+  riveBuffer: ArrayBuffer | null
   activeAnimIndex: number
   isPlaying: boolean
   speed: number
@@ -54,6 +57,7 @@ const state: AppState = {
   colorMode: window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   fileName: '',
   bundle: null,
+  riveBuffer: null,
   activeAnimIndex: 0,
   isPlaying: true,
   speed: 1,
@@ -71,6 +75,7 @@ const state: AppState = {
 
 const rootEl = document.getElementById('app') as HTMLDivElement
 let animInstance: AnimationItem | null = null
+let riveSession: LoadedRiveSession | null = null
 let cleanupResize: (() => void) | null = null
 let toastTimer: number | undefined
 
@@ -96,6 +101,10 @@ function destroyAnimation() {
   if (animInstance) {
     animInstance.destroy()
     animInstance = null
+  }
+  if (riveSession) {
+    riveSession.destroy()
+    riveSession = null
   }
 }
 
@@ -174,7 +183,7 @@ function renderStandaloneDropzone() {
       <div class="drop-card" id="drop-card">
         <h2>${s.standaloneTitle}</h2>
         <p>${s.standaloneHint}</p>
-        <input type="file" id="file-input" accept=".json,.lottie,.lot" hidden />
+        <input type="file" id="file-input" accept=".json,.lottie,.lot,.riv" hidden />
         <button class="btn btn-primary" id="pick-file-btn">${s.pickFile}</button>
       </div>
     </div>
@@ -768,6 +777,21 @@ async function maybeAutoUpdateThumbnail(item: ParsedLottieItem) {
 }
 
 function togglePlay() {
+  if (riveSession) {
+    if (state.isPlaying) {
+      riveSession.rive.pause()
+      state.isPlaying = false
+    } else {
+      riveSession.rive.play()
+      state.isPlaying = true
+    }
+    const playToggleBtn = document.getElementById('play-toggle-btn') as HTMLButtonElement | null
+    if (playToggleBtn) {
+      playToggleBtn.innerHTML = svgIcon(state.isPlaying ? 'pause' : 'play')
+      playToggleBtn.title = state.isPlaying ? strings().pause : strings().play
+    }
+    return
+  }
   if (!animInstance) return
   if (state.isPlaying) {
     animInstance.pause()
@@ -812,8 +836,501 @@ function stepFrame(delta: number) {
   }
 }
 
+async function renderRivePlayer(buffer: ArrayBuffer, fileName: string) {
+  destroyAnimation()
+  state.bundle = null
+  state.riveBuffer = buffer
+  state.fileName = fileName
+  state.isPlaying = true
+  state.panX = 0
+  state.panY = 0
+
+  const s = strings()
+  const riveMod = await import('./riveRuntime')
+  const { mountRiveCanvas, exportRiveToGif, renderRiveThumbnailDataUrl, StateMachineInputType } = riveMod
+
+  const kb = (buffer.byteLength / 1024).toFixed(1)
+
+  rootEl.innerHTML = `
+    <div class="viewer-shell">
+      <div class="viewer-main">
+        <div class="top-bar">
+          <div class="top-group">
+            <div class="pill-bar">
+              <span class="badge badge-accent">Rive</span>
+              <span class="badge" id="rive-dims-badge">—</span>
+              <span class="sep"></span>
+              <span class="badge">${kb} KB</span>
+            </div>
+            <select class="select-control hidden" id="rive-artboard-select" title="${s.artboardLabel}"></select>
+            <select class="select-control hidden" id="rive-track-select" title="${s.trackLabel}"></select>
+          </div>
+          <div class="top-group">
+            <div class="pill-bar">
+              <button class="btn" id="zoom-fit-btn" title="${s.zoomFit}">${s.zoomFit}</button>
+              <button class="btn" id="zoom-100-btn" title="${s.zoomReset}">100%</button>
+              <span class="badge" id="zoom-readout">100%</span>
+            </div>
+            ${
+              state.inPixcall
+                ? `<button class="btn btn-pill" id="set-thumb-btn" title="${s.setThumb}">
+                    ${svgIcon('thumb')}
+                    <span>${s.setThumb}</span>
+                  </button>`
+                : ''
+            }
+            <button class="btn btn-pill" id="export-gif-btn" title="${s.exportGif}">
+              <span>${s.exportGif}</span>
+            </button>
+            <button class="btn btn-pill ${state.showJson ? 'btn-active' : ''}" id="toggle-rive-panel-btn" title="${s.rivePanel}">
+              ${svgIcon('code')}
+              <span>${s.rivePanel}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-viewport bg-${state.bgMode}" id="stage-viewport" style="cursor:default;">
+          <div class="stage-transform" id="stage-transform">
+            <div class="lottie-frame" id="rive-frame" style="width:512px;height:512px;">
+              <canvas id="rive-canvas" width="512" height="512"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="dock-wrap">
+          <div class="dock" style="width:min(460px,100%);">
+            <div class="controls-row">
+              <div class="controls-group">
+                <button class="btn btn-primary btn-icon" id="play-toggle-btn" title="${s.pause}">${svgIcon('pause')}</button>
+                <button class="btn" id="rive-reset-btn">${s.riveReset}</button>
+              </div>
+              <div class="controls-group">
+                <div class="bg-swatches" title="${s.background}">
+                  <button class="swatch swatch-checker ${state.bgMode === 'checker' ? 'active' : ''}" data-bg="checker" title="${s.bgChecker}"></button>
+                  <button class="swatch swatch-light ${state.bgMode === 'light' ? 'active' : ''}" data-bg="light" title="${s.bgLight}"></button>
+                  <button class="swatch swatch-dark ${state.bgMode === 'dark' ? 'active' : ''}" data-bg="dark" title="${s.bgDark}"></button>
+                  <button class="swatch swatch-black ${state.bgMode === 'black' ? 'active' : ''}" data-bg="black" title="${s.bgBlack}"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="json-drawer ${state.showJson ? '' : 'hidden'}" id="rive-drawer">
+        <div class="json-drawer-header">
+          <div class="json-drawer-title">
+            <span>${s.rivePanelTitle}</span>
+            <span class="json-drawer-size">${kb} KB</span>
+          </div>
+          <div class="json-drawer-actions">
+            <button class="btn btn-icon" id="rive-drawer-close-btn" title="${s.close}">×</button>
+          </div>
+        </div>
+        <div class="json-drawer-body" id="rive-drawer-body"></div>
+      </aside>
+    </div>
+  `
+
+  const viewport = document.getElementById('stage-viewport') as HTMLDivElement
+  const transformEl = document.getElementById('stage-transform') as HTMLDivElement
+  const riveFrame = document.getElementById('rive-frame') as HTMLDivElement
+  const canvas = document.getElementById('rive-canvas') as HTMLCanvasElement
+  const dimsBadge = document.getElementById('rive-dims-badge') as HTMLSpanElement
+  const abSelect = document.getElementById('rive-artboard-select') as HTMLSelectElement
+  const trackSelect = document.getElementById('rive-track-select') as HTMLSelectElement
+  const zoomFitBtn = document.getElementById('zoom-fit-btn') as HTMLButtonElement
+  const zoom100Btn = document.getElementById('zoom-100-btn') as HTMLButtonElement
+  const zoomReadout = document.getElementById('zoom-readout') as HTMLSpanElement
+  const playToggleBtn = document.getElementById('play-toggle-btn') as HTMLButtonElement
+  const resetBtn = document.getElementById('rive-reset-btn') as HTMLButtonElement
+  const setThumbBtn = document.getElementById('set-thumb-btn') as HTMLButtonElement | null
+  const exportGifBtn = document.getElementById('export-gif-btn') as HTMLButtonElement
+  const togglePanelBtn = document.getElementById('toggle-rive-panel-btn') as HTMLButtonElement
+  const drawer = document.getElementById('rive-drawer') as HTMLElement
+  const drawerCloseBtn = document.getElementById('rive-drawer-close-btn') as HTMLButtonElement
+  const drawerBody = document.getElementById('rive-drawer-body') as HTMLDivElement
+
+  const session = await mountRiveCanvas({
+    canvas,
+    buffer,
+    autoplay: true,
+  })
+  riveSession = session
+
+  const syncCanvasDimensions = () => {
+    const w = Math.max(64, session.width)
+    const h = Math.max(64, session.height)
+    riveFrame.style.width = `${w}px`
+    riveFrame.style.height = `${h}px`
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.round(w * dpr)
+    canvas.height = Math.round(h * dpr)
+    session.rive.resizeDrawingSurfaceToCanvas()
+    dimsBadge.textContent = `${w} × ${h}`
+  }
+
+  const updateTransform = () => {
+    transformEl.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`
+    zoomReadout.textContent = `${Math.round(state.zoom * 100)}%`
+  }
+
+  const fitToViewport = () => {
+    const rect = viewport.getBoundingClientRect()
+    const availW = Math.max(120, rect.width - 80)
+    const availH = Math.max(120, rect.height - 170)
+    const fitScale = Math.min(availW / Math.max(1, session.width), availH / Math.max(1, session.height), 2)
+    state.zoom = Math.max(0.1, Math.round(fitScale * 100) / 100)
+    state.panX = 0
+    state.panY = 0
+    updateTransform()
+  }
+
+  const populateTrackControls = () => {
+    const ab = session.artboards.find((a) => a.name === session.activeArtboard) ?? session.artboards[0]
+    if (!ab) return
+
+    const options: Array<{ mode: 'stateMachine' | 'animation'; name: string; label: string }> = [
+      ...ab.stateMachines.map((sm) => ({
+        mode: 'stateMachine' as const,
+        name: sm.name,
+        label: `[${s.riveStateMachineTag}] ${sm.name}`,
+      })),
+      ...ab.animations.map((name) => ({
+        mode: 'animation' as const,
+        name,
+        label: `[${s.riveAnimationTag}] ${name}`,
+      })),
+    ]
+
+    if (options.length > 0) {
+      trackSelect.classList.remove('hidden')
+      trackSelect.innerHTML = options
+        .map((opt) => {
+          const val = `${opt.mode}::${opt.name}`
+          const selected = opt.mode === session.activeMode && opt.name === session.activeTrackName
+          return `<option value="${val.replace(/"/g, '&quot;')}" ${selected ? 'selected' : ''}>${opt.label}</option>`
+        })
+        .join('')
+    } else {
+      trackSelect.classList.add('hidden')
+    }
+  }
+
+  const renderRiveDrawer = () => {
+    drawerBody.innerHTML = ''
+
+    // Section 1: State machine live inputs
+    const inputsSec = document.createElement('div')
+    inputsSec.className = 'rive-panel-section'
+    const inputsHeading = document.createElement('div')
+    inputsHeading.className = 'rive-panel-heading'
+    inputsHeading.textContent = s.riveInputsTitle
+    inputsSec.appendChild(inputsHeading)
+
+    const liveInputs = session.getInputs()
+    if (liveInputs.length === 0) {
+      const empty = document.createElement('div')
+      empty.style.fontSize = '12px'
+      empty.style.color = 'var(--text-muted)'
+      empty.style.lineHeight = '1.5'
+      empty.textContent = s.riveNoInputs
+      inputsSec.appendChild(empty)
+    } else {
+      for (const inp of liveInputs) {
+        const row = document.createElement('div')
+        row.className = 'rive-input-row'
+
+        const nameEl = document.createElement('span')
+        nameEl.className = 'rive-input-name'
+        nameEl.title = inp.name
+        nameEl.textContent = inp.name
+
+        const ctrl = document.createElement('div')
+        ctrl.className = 'rive-input-ctrl'
+
+        if (inp.type === StateMachineInputType.Trigger) {
+          const btn = document.createElement('button')
+          btn.className = 'btn btn-primary'
+          btn.style.height = '24px'
+          btn.textContent = s.riveTriggerBtn
+          btn.addEventListener('click', () => inp.fire())
+          ctrl.appendChild(btn)
+        } else if (inp.type === StateMachineInputType.Boolean) {
+          const cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = Boolean(inp.value)
+          cb.addEventListener('change', () => {
+            inp.value = cb.checked
+          })
+          ctrl.appendChild(cb)
+        } else if (inp.type === StateMachineInputType.Number) {
+          const num = document.createElement('input')
+          num.type = 'number'
+          num.step = '1'
+          num.className = 'rive-num-input'
+          num.value = String(typeof inp.value === 'number' ? inp.value : 0)
+          num.addEventListener('input', () => {
+            const v = Number(num.value)
+            if (Number.isFinite(v)) inp.value = v
+          })
+          ctrl.appendChild(num)
+        }
+
+        row.append(nameEl, ctrl)
+        inputsSec.appendChild(row)
+      }
+    }
+    drawerBody.appendChild(inputsSec)
+
+    // Section 2: Artboards & tracks quick overview
+    const ab = session.artboards.find((a) => a.name === session.activeArtboard) ?? session.artboards[0]
+    if (ab && (ab.stateMachines.length > 0 || ab.animations.length > 0)) {
+      const tracksSec = document.createElement('div')
+      tracksSec.className = 'rive-panel-section'
+      const h = document.createElement('div')
+      h.className = 'rive-panel-heading'
+      h.textContent = `${s.artboardLabel}: ${ab.name}`
+      tracksSec.appendChild(h)
+
+      const list = document.createElement('div')
+      list.className = 'rive-chip-list'
+      for (const sm of ab.stateMachines) {
+        const chip = document.createElement('button')
+        chip.className = `rive-chip ${session.activeMode === 'stateMachine' && session.activeTrackName === sm.name ? 'active' : ''}`
+        chip.textContent = `${s.riveStateMachineTag} · ${sm.name}`
+        chip.addEventListener('click', () => {
+          session.switchTrack(ab.name, 'stateMachine', sm.name)
+          state.isPlaying = true
+          playToggleBtn.innerHTML = svgIcon('pause')
+          populateTrackControls()
+          renderRiveDrawer()
+        })
+        list.appendChild(chip)
+      }
+      for (const animName of ab.animations) {
+        const chip = document.createElement('button')
+        chip.className = `rive-chip ${session.activeMode === 'animation' && session.activeTrackName === animName ? 'active' : ''}`
+        chip.textContent = `${s.riveAnimationTag} · ${animName}`
+        chip.addEventListener('click', () => {
+          session.switchTrack(ab.name, 'animation', animName)
+          state.isPlaying = true
+          playToggleBtn.innerHTML = svgIcon('pause')
+          populateTrackControls()
+          renderRiveDrawer()
+        })
+        list.appendChild(chip)
+      }
+      tracksSec.appendChild(list)
+      drawerBody.appendChild(tracksSec)
+    }
+  }
+
+  if (session.artboards.length > 1) {
+    abSelect.classList.remove('hidden')
+    abSelect.innerHTML = session.artboards
+      .map(
+        (ab) =>
+          `<option value="${ab.name.replace(/"/g, '&quot;')}" ${ab.name === session.activeArtboard ? 'selected' : ''}>${ab.name}</option>`
+      )
+      .join('')
+  }
+
+  syncCanvasDimensions()
+  populateTrackControls()
+  renderRiveDrawer()
+  fitToViewport()
+
+  // Auto-open Rive interactive panel when State Machine has inputs
+  if (session.getInputs().length > 0 && !state.showJson) {
+    state.showJson = true
+    drawer.classList.remove('hidden')
+    togglePanelBtn.classList.add('btn-active')
+    requestAnimationFrame(() => fitToViewport())
+  }
+
+  abSelect.addEventListener('change', () => {
+    const abName = abSelect.value
+    const ab = session.artboards.find((a) => a.name === abName)
+    if (!ab) return
+    if (ab.stateMachines.length > 0) {
+      session.switchTrack(ab.name, 'stateMachine', ab.stateMachines[0].name)
+    } else if (ab.animations.length > 0) {
+      session.switchTrack(ab.name, 'animation', ab.animations[0])
+    }
+    syncCanvasDimensions()
+    populateTrackControls()
+    renderRiveDrawer()
+    fitToViewport()
+  })
+
+  trackSelect.addEventListener('change', () => {
+    const [mode, ...rest] = trackSelect.value.split('::')
+    const name = rest.join('::')
+    if ((mode === 'stateMachine' || mode === 'animation') && name) {
+      session.switchTrack(session.activeArtboard, mode, name)
+      state.isPlaying = true
+      playToggleBtn.innerHTML = svgIcon('pause')
+      renderRiveDrawer()
+    }
+  })
+
+  playToggleBtn.addEventListener('click', togglePlay)
+  resetBtn.addEventListener('click', () => {
+    if (session.activeMode === 'stateMachine' || session.activeMode === 'animation') {
+      session.switchTrack(session.activeArtboard, session.activeMode, session.activeTrackName)
+      state.isPlaying = true
+      playToggleBtn.innerHTML = svgIcon('pause')
+      renderRiveDrawer()
+    }
+  })
+
+  const setDrawerOpen = (open: boolean) => {
+    state.showJson = open
+    drawer.classList.toggle('hidden', !open)
+    togglePanelBtn.classList.toggle('btn-active', open)
+    if (open) renderRiveDrawer()
+    requestAnimationFrame(() => fitToViewport())
+  }
+
+  togglePanelBtn.addEventListener('click', () => setDrawerOpen(!state.showJson))
+  drawerCloseBtn.addEventListener('click', () => setDrawerOpen(false))
+
+  rootEl.querySelectorAll<HTMLButtonElement>('.swatch').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.bg as BgMode | undefined
+      if (!mode) return
+      state.bgMode = mode
+      viewport.className = `stage-viewport bg-${mode}`
+      rootEl.querySelectorAll('.swatch').forEach((el) => el.classList.remove('active'))
+      btn.classList.add('active')
+    })
+  })
+
+  zoomFitBtn.addEventListener('click', fitToViewport)
+  zoom100Btn.addEventListener('click', () => {
+    state.zoom = 1
+    state.panX = 0
+    state.panY = 0
+    updateTransform()
+  })
+
+  viewport.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+      state.zoom = Math.max(0.1, Math.min(8, state.zoom * factor))
+      updateTransform()
+    },
+    { passive: false }
+  )
+
+  setThumbBtn?.addEventListener('click', async () => {
+    if (!setThumbBtn) return
+    setThumbBtn.disabled = true
+    const labelSpan = setThumbBtn.querySelector('span')
+    if (labelSpan) labelSpan.textContent = strings().settingThumb
+    try {
+      const dataUrl = canvas.toDataURL('image/png')
+      await pixcall.entries.customizeThumb(dataUrl)
+      if (state.entryId) {
+        await pixcall.storage.set(`auto-thumb-v2:${state.entryId}`, 'manual').catch(() => {})
+      }
+      showToast(strings().thumbSaved)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      showToast(`${strings().thumbFailed}: ${detail}`)
+    } finally {
+      setThumbBtn.disabled = false
+      if (labelSpan) labelSpan.textContent = strings().setThumb
+    }
+  })
+
+  exportGifBtn.addEventListener('click', async () => {
+    exportGifBtn.disabled = true
+    const labelSpan = exportGifBtn.querySelector('span')
+    try {
+      const baseName = (state.fileName || session.activeArtboard || 'rive').replace(/\.riv$/i, '')
+      let target: Awaited<ReturnType<typeof pickGifExportDirectory>> | null = null
+      if (state.inPixcall) {
+        target = await pickGifExportDirectory({
+          entryId: state.entryId,
+          localFilePath: state.localFilePath,
+          libraryPath: state.libraryPath,
+          locale: state.locale,
+        })
+        if (target.canceled) return
+      }
+
+      if (labelSpan) labelSpan.textContent = strings().exportingGif
+      const bg =
+        state.bgMode === 'light'
+          ? '#f8fafc'
+          : state.bgMode === 'dark'
+            ? '#1e232d'
+            : state.bgMode === 'black'
+              ? '#000000'
+              : null
+      const gif = await exportRiveToGif(buffer, {
+        fps: 20,
+        maxDimension: 360,
+        backgroundColor: bg,
+        artboard: session.activeArtboard,
+        mode: session.activeMode === 'none' ? undefined : session.activeMode,
+        trackName: session.activeTrackName || undefined,
+      })
+
+      if (target && !target.canceled) {
+        try {
+          const savedMode = await saveExportedGif(gif, baseName, target)
+          showToast(savedMode === 'library' ? strings().gifSavedToLib : strings().gifDownloaded)
+        } catch {
+          triggerGifDownload(gif.bytes, `${baseName}.gif`)
+          showToast(strings().gifDownloaded)
+        }
+      } else {
+        triggerGifDownload(gif.bytes, `${baseName}.gif`)
+        showToast(strings().gifDownloaded)
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      showToast(`${strings().gifFailed}: ${detail}`)
+    } finally {
+      exportGifBtn.disabled = false
+      if (labelSpan) labelSpan.textContent = strings().exportGif
+    }
+  })
+
+  window.addEventListener('resize', fitToViewport, { passive: true })
+  cleanupResize = () => window.removeEventListener('resize', fitToViewport)
+
+  // Auto-generate thumbnail on first open in Pixcall
+  if (state.inPixcall && state.entryId) {
+    const thumbKey = `auto-thumb-v2:${state.entryId}`
+    void (async () => {
+      try {
+        const done = await pixcall.storage.get(thumbKey)
+        if (done) return
+        const dataUrl = await renderRiveThumbnailDataUrl(buffer, { maxDimension: 512 })
+        await pixcall.entries.customizeThumb(dataUrl)
+        await pixcall.storage.set(thumbKey, 'auto').catch(() => {})
+      } catch {
+        // Silent best-effort
+      }
+    })()
+  }
+}
+
 function loadFromBuffer(buffer: ArrayBuffer, fileName: string) {
   state.fileName = fileName
+  if (isRiveBuffer(buffer, fileName)) {
+    void renderRivePlayer(buffer, fileName).catch((err) => {
+      renderError(err instanceof Error ? err.message : String(err))
+    })
+    return
+  }
+  state.riveBuffer = null
   const parsed = parseLottieBuffer(buffer, fileName)
   if (parsed.kind === 'plain-json') {
     state.bundle = null

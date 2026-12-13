@@ -2,9 +2,9 @@
   "id": "pixcall-lottie-preview",
   "name": "%name%",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "BarryLiu",
-  "homepage": "https://github.com/BarryLiu/pixcall-lottie-preview",
+  "homepage": "https://github.com/BarryLiu/pixcall-lottie-rive-preview",
   "icon": "icons/icon.png",
   "minimum_core_version": "0.9.7",
   "manifest_version": 2,
@@ -24,9 +24,11 @@
           "application/json",
           "application/vnd.lottie+json",
           "application/x-lottie",
-          "application/zip+dotlottie"
+          "application/zip+dotlottie",
+          "application/x-rive",
+          "application/vnd.rive"
         ],
-        "extensions": ["lottie", "lot", "json"]
+        "extensions": ["lottie", "lot", "json", "riv"]
       }
     ],
     "inspectors": [
@@ -37,9 +39,11 @@
           "application/json",
           "application/vnd.lottie+json",
           "application/x-lottie",
-          "application/zip+dotlottie"
+          "application/zip+dotlottie",
+          "application/x-rive",
+          "application/vnd.rive"
         ],
-        "extensions": ["lottie", "lot", "json"]
+        "extensions": ["lottie", "lot", "json", "riv"]
       }
     ],
     "commands": [
@@ -68,9 +72,11 @@
           "application/json",
           "application/vnd.lottie+json",
           "application/x-lottie",
-          "application/zip+dotlottie"
+          "application/zip+dotlottie",
+          "application/x-rive",
+          "application/vnd.rive"
         ],
-        "extensions": ["lottie", "lot", "json"],
+        "extensions": ["lottie", "lot", "json", "riv"],
         "window": {
           "width": 780,
           "height": 600,

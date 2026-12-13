@@ -171,7 +171,7 @@ export async function exportLottieToGif(
 }
 
 export function triggerGifDownload(bytes: Uint8Array, fileName: string) {
-  const safeName = fileName.replace(/\.(json|lottie|lot|gif)$/i, '') + '.gif'
+  const safeName = fileName.replace(/\.(json|lottie|lot|riv|gif)$/i, '') + '.gif'
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
   const blob = new Blob([copy], { type: 'image/gif' })
@@ -332,7 +332,7 @@ export async function saveExportedGif(
   baseName: string,
   target: Exclude<PickedExportTarget, { canceled: true }>
 ): Promise<'library' | 'download'> {
-  const fileName = `${baseName.replace(/\.(json|lottie|lot|gif)$/i, '')}.gif`
+  const fileName = `${baseName.replace(/\.(json|lottie|lot|riv|gif)$/i, '')}.gif`
   if (target.mode === 'library') {
     await pixcall.entries.create({
       name: fileName,

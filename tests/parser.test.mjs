@@ -4,6 +4,7 @@ import { zipSync, strToU8 } from 'fflate'
 import {
   extractLottieMeta,
   isLottieJson,
+  isRiveBuffer,
   parseLottieBuffer,
 } from '../src/lottieParser.ts'
 
@@ -86,4 +87,11 @@ test('parses dotLottie v2 archive layout (a/ directory)', () => {
   assert.equal(result.animations.length, 1)
   assert.equal(result.animations[0].id, 'v2anim')
   assert.equal(result.animations[0].name, 'Pulse Dot')
+})
+
+test('detects Rive binary header and .riv extension', () => {
+  const riveMagic = new Uint8Array([0x52, 0x49, 0x56, 0x45, 0x07, 0x00]).buffer
+  assert.equal(isRiveBuffer(riveMagic, 'unknown.bin'), true)
+  assert.equal(isRiveBuffer(new Uint8Array([1, 2, 3, 4]).buffer, 'hero.riv'), true)
+  assert.equal(isRiveBuffer(new TextEncoder().encode('{}').buffer, 'demo.json'), false)
 })
